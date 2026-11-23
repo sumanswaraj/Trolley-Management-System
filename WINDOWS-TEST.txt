@@ -1,0 +1,38 @@
+Smart Trolley Management | Windows test package
+
+1. Install Node.js 24 LTS from https://nodejs.org/en/download.
+2. Extract the entire ZIP to a writable folder. Open PowerShell in the
+   extracted Trolley-Management-System folder and run:
+
+   Copy-Item .env.example .env
+   notepad .env
+
+   For a fresh install, put your own password of at least 12 characters after
+   ADMIN_PASSWORD=, then save. If you already have a .env file, open it directly.
+3. Double-click start-windows.cmd. Keep the window open while using the app.
+   On first launch the script downloads dependencies from npm.
+4. Open http://127.0.0.1:8080 in your browser. Sign in as admin using the
+   password you entered in .env.
+
+Try bulk import
+
+1. Go to Bulk import and use the sample-csv files in this order:
+   01-locations.csv as Locations
+   02-parts.csv as Products / parts
+   03-trolleys.csv as Trolleys / bins
+2. For each file select its record type, load columns, check the mappings,
+   preview the import, then apply it.
+3. Load 04-trolley-update.csv as Trolleys / bins. Choose Update matching IDs
+   and preview. BIN-001 should show its capacity changing from 30 to 40.
+   Apply the change, then look up BIN-001 in Scan trolley / bin.
+4. In Move / scan, record a test departure for BIN-001 from Stores to
+   Production with GEAR-01, a batch number, a quantity within capacity,
+   and a future expected arrival time. Confirm arrival, then check
+   Trolley fleet and Overview.
+
+Local records are stored in data\trolley.sqlite. Press Ctrl+C in the
+launcher window to stop the app. To use a different port, change PORT in
+.env and use the same port in your browser.
+
+The sample files are fictional. Reader provisioning requires a separate
+DEVICE_ENCRYPTION_KEY. The sample workflow uses manual ID entry.

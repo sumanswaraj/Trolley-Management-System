@@ -9,6 +9,20 @@ function positiveParameter(value, label, fallback, maximum = Number.MAX_SAFE_INT
   return number;
 }
 
+function movementTypeFilter(query) {
+  const type = query.get('movementType');
+  if (!type) return { condition: '', params: [] };
+  if (type === 'Outbound' || type === 'Inbound') {
+    return {
+      condition: ' AND l.external = ?',
+      params: [Number(type === 'Outbound')],
+    };
+  }
+  if (!['Production', 'Store', 'Assembly', 'Quality', 'FG Storage', 'Other'].includes(type))
+    fail(400, 'Invalid movement type');
+  return { condition: ' AND l.external = 0 AND l.area = ?', params: [type] };
+}
+
 /** Keyset pagination gives complete histories without unbounded response bodies. */
 export function reportService(repository) {
   return {
@@ -57,26 +71,54 @@ export function reportService(repository) {
       const from = positiveParameter(query.get('from'), 'start time', Date.now() - 30 * 86400000);
       const to = positiveParameter(query.get('to'), 'end time', Date.now());
       if (from > to) fail(400, 'Start time must not exceed end time');
+      const { condition, params } = movementTypeFilter(query);
+      const movementSource = 'FROM movements m JOIN locations l ON m.destination = l.id';
       const totals = repository.get(
         `SELECT COUNT(*) AS requested,
         SUM(CASE WHEN state = 'Received' THEN 1 ELSE 0 END) AS received,
         SUM(CASE WHEN state = 'Rejected' THEN 1 ELSE 0 END) AS rejected,
         AVG(CASE WHEN received IS NOT NULL THEN received - created END) AS mean_receipt_ms
-        FROM movements WHERE created >= ? AND created <= ?`,
+        ${movementSource} WHERE created >= ? AND created <= ?${condition}`,
         from,
         to,
+        ...params,
       );
       const daily = repository.all(
         `SELECT date(created / 1000, 'unixepoch') AS day, COUNT(*) AS count
-        FROM movements WHERE created >= ? AND created <= ? GROUP BY day ORDER BY day`,
+        ${movementSource} WHERE created >= ? AND created <= ?${condition} GROUP BY day ORDER BY day`,
         from,
         to,
+        ...params,
+      );
+      const performance = repository.all(
+        `SELECT date(received / 1000, 'unixepoch') AS day,
+          COUNT(*) AS completed, SUM(received <= expected) AS on_time
+        ${movementSource} WHERE received >= ? AND received <= ?${condition}
+        GROUP BY day ORDER BY day`,
+        from,
+        to,
+        ...params,
+      );
+      const returns = repository.all(
+        `SELECT date(returned_at / 1000, 'unixepoch') AS day,
+          COUNT(*) AS completed, SUM(returned_at <= return_due) AS on_time
+        FROM trolley_return_cycles cycle
+        JOIN locations l ON l.id = CASE WHEN ? = 'Outbound'
+          THEN cycle.customer_location ELSE cycle.return_location END
+        WHERE returned_at >= ? AND returned_at <= ?${condition}
+        GROUP BY day ORDER BY day`,
+        query.get('movementType'),
+        from,
+        to,
+        ...params,
       );
       return {
         from,
         to,
         totals,
         daily,
+        performance,
+        returns,
         timezone: 'UTC',
         metric: 'request-to-receipt duration, including approval wait',
       };

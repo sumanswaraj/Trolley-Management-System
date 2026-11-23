@@ -12,6 +12,8 @@ export function movementService(repository, policies) {
       const quantity = finiteNumber(input.qty, 'quantity');
       const version = integer(input.version, 'version');
       const expected = integer(input.expected, 'expected return time');
+      const returnDue =
+        input.returnDue == null ? null : integer(input.returnDue, 'return deadline');
       const product = input.product ? requiredText(input.product, 'product') : null;
       const batch = typeof input.batch === 'string' ? input.batch.trim() : '';
       if (batch.length > 120 || (quantity > 0 && (!product || !batch)))
@@ -26,6 +28,7 @@ export function movementService(repository, policies) {
         quantity,
         version,
         expected,
+        ...(returnDue === null ? {} : { returnDue }),
         product,
         batch,
         exceptionReason,
@@ -47,6 +50,19 @@ export function movementService(repository, policies) {
         );
         const location = repository.get('SELECT * FROM locations WHERE id = ?', destination);
         if (!current || !location) fail(400, 'Unknown trolley or destination');
+        if (returnDue !== null) {
+          const source = repository.get(
+            'SELECT external FROM locations WHERE id = ?',
+            current.location,
+          );
+          if (!location.external || source?.external)
+            fail(
+              400,
+              'Set a return deadline only for a departure from the plant to an outside location',
+            );
+          if (returnDue <= expected) fail(400, 'Return deadline must be after expected arrival');
+        }
+        if (current.status === 'Maintenance') fail(409, 'Trolley is under maintenance');
         policies.requireLocation(user, current.location, 'depart');
         if (current.version !== version) fail(409, 'Trolley changed. Refresh and retry');
         if (current.location === destination) fail(400, 'Choose a different destination');
@@ -77,8 +93,8 @@ export function movementService(repository, policies) {
             : 'In Transit';
         const inserted = repository.run(
           `INSERT INTO movements
-          (trolley, source, destination, product, batch, qty, state, requested_by, created, expected, key, payload, version, policy_flags, exception_reason, requires_quality)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (trolley, source, destination, product, batch, qty, state, requested_by, created, expected, key, payload, version, policy_flags, exception_reason, requires_quality, return_due)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           trolley,
           current.location,
           destination,
@@ -95,6 +111,7 @@ export function movementService(repository, policies) {
           JSON.stringify(evaluation.flags),
           exceptionReason,
           Number(evaluation.requiresQuality),
+          returnDue,
         );
         if (status === 'In Transit') {
           repository.run(

@@ -36,6 +36,13 @@ The original supplied demo is preserved as public/prototype.html for reference. 
 
 Identify a trolley, choose destination and declare the load. Policy-compliant internal departures begin immediately. Outside, quality and exception requests wait for independent approval. Operational location changes only after receipt is confirmed. Reader observations are evidence of scans and do not silently move trolleys. See docs/PLANT_POLICY.md and docs/READER_INTEGRATION.md for configuration and physical-integration boundaries.
 
+## Fleet, returns and bulk import
+
+- **Trolley master** lists registered assets and service status. Open an asset's details from the master, fleet, or scan page to see its load, route and latest recorded operators. Supervisors and administrators can update its service status and photo.
+- **Plant setup** holds part numbers, customer packaging quantities and part groups. Assign plant areas to locations to enable the Production, Store, Assembly, Quality and FG Storage movement filters. Inbound includes internal plant destinations. Outbound covers external destinations.
+- For a departure from the plant to a customer or other external location, enter the expected arrival and, when tracked, the expected return to plant. The return stays open until receipt at an internal location. The dashboard uses the recorded arrival and return dates and shows how many met their respective deadlines.
+- **Bulk import** accepts CSV exports with a header and up to 500 rows per file. Select locations, products/parts, or trolleys/bins, then map the CSV columns. Register or import locations first. For new trolleys, a location matches by exact ID or unique name. Use **Update matching IDs** to update existing metadata and review the changes before applying the whole batch. Blank cells preserve existing values. Use the movement workflow to change the confirmed location of an existing trolley.
+
 ## Validation
 
 Run `npm ci --ignore-scripts` for development tooling, then:

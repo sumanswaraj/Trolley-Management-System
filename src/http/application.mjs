@@ -21,6 +21,8 @@ const STATIC_FILES = {
   '/app.js': ['app.js', 'text/javascript'],
   '/api.js': ['api.js', 'text/javascript'],
   '/ui.js': ['ui.js', 'text/javascript'],
+  '/fleet-views.js': ['fleet-views.js', 'text/javascript'],
+  '/master-import.js': ['master-import.js', 'text/javascript'],
   '/views.js': ['views.js', 'text/javascript'],
   '/scanner.js': ['scanner.js', 'text/javascript'],
   '/policy-views.js': ['policy-views.js', 'text/javascript'],
@@ -43,8 +45,9 @@ export function createApp({
     repository.close();
     throw error;
   }
-  const masters = masterService(repository);
+
   const policies = policyService(repository);
+  const masters = masterService(repository, policies);
   const movements = movementService(repository, policies);
   const reports = reportService(repository);
   const labels = labelService(repository);
@@ -118,6 +121,11 @@ export function createApp({
       ) {
         fail(403, 'Cross-origin request blocked');
       }
+      const importRoute = pathname === '/api/masters/import' && request.method === 'POST';
+      if (importRoute) {
+        const { user } = accounts.authenticate(request.headers.cookie);
+        return send(200, masters.import(user, await readJson(request, 1024 * 1024)));
+      }
       const input = request.method === 'POST' ? await readJson(request) : {};
       if (pathname === '/api/login' && request.method === 'POST') {
         const result = accounts.login(input, request.socket.remoteAddress);
@@ -127,13 +135,18 @@ export function createApp({
         return send(201, readers.ingest(request.headers, request.rawBody, input));
       }
       const { user, token } = accounts.authenticate(request.headers.cookie);
-      const labelRoute = pathname.match(/^\/api\/trolleys\/([^/]+)\/label$/);
+      const labelRoute = pathname.match(/^\/api\/trolleys\/([^/]+)\/(label|photo)$/);
       if (labelRoute && request.method === 'GET') {
         let id;
         try {
           id = decodeURIComponent(labelRoute[1]);
         } catch {
           fail(400, 'Invalid trolley ID');
+        }
+        if (labelRoute[2] === 'photo') {
+          const photo = masters.photo(id);
+          response.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' });
+          return response.end(photo);
         }
         const svg = await labels.svg(id);
         response.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
@@ -187,6 +200,19 @@ export function createApp({
       if (pathname === '/api/users/deactivate' && request.method === 'POST') {
         accounts.deactivate(user, input);
         return send(200, { ok: true });
+      }
+      if (request.method === 'POST') {
+        const update = {
+          '/api/products/details': masters.updatePart,
+          '/api/locations/area': masters.updateArea,
+          '/api/trolleys/status': masters.updateStatus,
+          '/api/trolleys/photo': masters.uploadPhoto,
+          '/api/inspections': masters.inspect,
+        }[pathname];
+        if (update) {
+          update(user, input);
+          return send(200, { ok: true });
+        }
       }
       const masterRoute = pathname.match(/^\/api\/(locations|products|trolleys)$/);
       if (masterRoute && request.method === 'POST') {

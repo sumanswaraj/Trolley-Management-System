@@ -126,7 +126,7 @@ test('restart keeps records, existing password and migration versions', async ()
     f = await fixture(path);
     const state = (await f.request('state', undefined, f.admin)).body;
     assert.equal(state.trolleys.length, 1);
-    assert.equal(f.repository.all('SELECT * FROM schema_migrations').length, 4);
+    assert.equal(f.repository.all('SELECT * FROM schema_migrations').length, 5);
   } finally {
     await f.close();
     rmSync(directory, { recursive: true, force: true });
@@ -230,6 +230,7 @@ test('upgrading a version 0.3 database preserves existing masters and load state
     const state = (await f.request('state', undefined, f.admin)).body;
     assert.equal(state.user.name, 'Existing admin');
     assert.equal(state.products[0].unit, 'pcs');
+    assert.equal(state.products[0].part_number, 'P-OLD');
     assert.equal(state.products[0].category, 'Unspecified');
     assert.equal(state.trolleys[0].qty, 12);
     assert.equal(state.trolleys[0].version, 5);

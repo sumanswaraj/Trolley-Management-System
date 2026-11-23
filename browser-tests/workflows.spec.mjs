@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import QRCode from 'qrcode';
-import { fixture, prepare } from '../tests/helpers.mjs';
+import { fixture, prepare, movement } from '../tests/helpers.mjs';
 
 let application;
 test.beforeEach(async () => {
@@ -137,4 +137,73 @@ test('administrator can configure plant policy and provision a one-time reader c
   await page.getByRole('button', { name: 'I have saved it' }).click();
   await expect(page.getByRole('heading', { name: 'Save this credential now' })).toHaveCount(0);
   await expect(page.getByRole('cell', { name: 'Line entrance' })).toBeVisible();
+});
+
+test('map CSV columns, preview an update and a new asset, then scan the imported bin', async ({
+  page,
+}) => {
+  await signIn(page);
+  await navigate(page, 'Bulk import', 'Bulk import');
+  await page.getByLabel('Record type').selectOption('trolleys');
+  await page.getByLabel('CSV file').setInputFiles({
+    name: 'asset-register.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      'Register number,Type,Capacity,Location\nTR-001,Heavy trolley,125,Store\nBIN-2,Bin,30,Line\n',
+    ),
+  });
+  await page.getByRole('button', { name: 'Load columns' }).click();
+  await page.getByLabel('Trolley / bin ID (required)', { exact: true }).selectOption('0');
+  await page.getByLabel('When an ID already exists').selectOption('upsert');
+  await page.getByRole('button', { name: 'Preview import' }).click();
+  await expect(page.getByRole('heading', { name: 'Import preview' })).toBeVisible();
+  await expect(page.getByText('Component → Heavy trolley')).toBeVisible();
+  expect(application.repository.get("SELECT id FROM trolleys WHERE id = 'BIN-2'")).toBeUndefined();
+  await page.getByRole('button', { name: 'Apply import' }).click();
+  await expect(page.getByRole('heading', { name: 'Import applied' })).toBeVisible();
+  await navigate(page, 'Scan trolley / bin', 'Scan trolley / bin');
+  await page.getByLabel('Trolley / bin ID', { exact: true }).fill('BIN-2');
+  await page.getByRole('button', { name: 'Find asset' }).click();
+  const details = page.getByRole('heading', { name: 'BIN-2 details' });
+  await expect(details).toBeVisible();
+  await expect(page.locator('#trolley-details').getByText('Line', { exact: true })).toBeVisible();
+  const image = await QRCode.toBuffer('test trolley image');
+  await page.getByLabel('Trolley / bin photo').setInputFiles({
+    name: 'bin-photo.png',
+    mimeType: 'image/png',
+    buffer: image,
+  });
+  await page.getByRole('button', { name: 'Save photo' }).click();
+  const photo = page.getByRole('img', { name: 'Trolley or bin photo' });
+  await expect(photo).toBeVisible();
+  await expect.poll(() => photo.evaluate((element) => element.naturalWidth)).toBeGreaterThan(0);
+  await page.getByLabel('Operational status').selectOption('Maintenance');
+  await page.getByRole('button', { name: 'Save status' }).click();
+  await expect(
+    page.locator('#trolley-details').getByText('Maintenance', { exact: true }).first(),
+  ).toBeVisible();
+  await navigate(page, 'Trolley master', 'Trolley master');
+  await page.getByLabel('Status', { exact: true }).selectOption('Maintenance');
+  await expect(page.getByRole('cell', { name: 'BIN-2', exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'TR-001', exact: true })).toHaveCount(0);
+});
+
+test('dashboard movement filters use confirmed arrivals and keep live fleet counts', async ({
+  page,
+}) => {
+  const move = await application.request('movements', movement(), application.admin);
+  expect(move.status).toBe(201);
+  expect(
+    (await application.request(`movements/${move.body.id}/receive`, {}, application.admin)).status,
+  ).toBe(200);
+  await signIn(page);
+  const arrivals = page.getByRole('list', { name: 'Daily on-time and total confirmed arrivals' });
+  await expect(arrivals.getByText('1 / 1')).toBeVisible();
+  await page.getByLabel('Movement type').selectOption('Outbound');
+  await page.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(page.getByText('No confirmed arrivals in this selection.')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Total trolleys \/ bins/ })).toContainText('1');
+  await page.getByLabel('Movement type').selectOption('Inbound');
+  await page.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(arrivals.getByText('1 / 1')).toBeVisible();
 });

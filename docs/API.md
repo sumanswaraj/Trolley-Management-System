@@ -1,6 +1,6 @@
 # API contract
 
-POST routes accept JSON up to 32 KiB. UI routes use an HttpOnly, SameSite=Strict session cookie; secure cookies are enabled for HTTPS deployments. Sessions expire after eight hours. Cross-origin browser mutations are rejected. Login uses salted scrypt hashes. Readers use a separate HMAC identity without UI sessions.
+POST routes accept JSON up to 32 KiB. The master import route accepts up to 1 MiB. UI routes use an HttpOnly, SameSite=Strict session cookie; secure cookies are enabled for HTTPS deployments. Sessions expire after eight hours. Cross-origin browser mutations are rejected. Login uses salted scrypt hashes. Readers use a separate HMAC identity without UI sessions.
 
 | Route                      | Method | Purpose / permission                                                                                                                         |
 | -------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -34,6 +34,15 @@ POST routes accept JSON up to 32 KiB. UI routes use an HttpOnly, SameSite=Strict
 | /api/readers/deactivate    | POST   | Admin: id; preserves observations                                                                                                            |
 | /api/tags                  | POST   | Admin: tag, trolley; conflicting reassignment is denied                                                                                      |
 | /api/reader-events         | POST   | HMAC reader identity: eventId, tag, observedAt; see READER_INTEGRATION.md                                                                    |
+
+### Fleet metadata and import
+
+- `POST /api/locations/area` updates an existing internal location with `id` and `area`. New locations also accept `area`, with Production, Store, Assembly, Quality, FG Storage and Other as supported values.
+- `POST /api/products/details` updates `part_number`, `customer`, `packaging_qty` and `part_group` for an existing product `id`. Product creation accepts the same optional fields. Part number defaults to the product ID.
+- `POST /api/trolleys/status` takes `id` and `disposition` (Operational, Maintenance or Inactive). Open movements prevent changing service status. `POST /api/trolleys/photo` accepts `id` and `jpeg` (base64 JPEG). `GET /api/trolleys/:id/photo` serves it to authenticated users. Master mutations require Admin or Supervisor.
+- `POST /api/inspections` takes `trolley`, `version`, `product`, `batch` and `result` (Pending, Passed or Failed). Admin, Supervisor and Quality User can record results for a matching stationary load, subject to the location's receive permission.
+- `POST /api/masters/import` accepts `kind` (locations, products or trolleys), `mode` (create or upsert), `rows` (1–500 mapped row objects with string values) and `commit`. Send `commit: false` to get row results and a `reviewToken` for a valid batch. Send the same inputs plus the token with `commit: true` to apply. Stale previews and invalid batches roll back all rows.
+- Movements from an internal location to an external one accept optional `returnDue` (epoch ms), later than `expected`. State includes open scheduled returns. The summary accepts `movementType` (Inbound, Outbound, or an internal plant area) and includes daily on-time and total counts for confirmed arrivals and scheduled returns.
 
 History/audit query parameters: limit (1–100; default 50), before (exclusive ID cursor), from/to (inclusive epoch milliseconds), trolley (exact ID). Responses contain items and nextCursor. No nextCursor means the matching history has ended. Summary queries accept from/to; default is the last 30 days. Daily grouping is UTC and the mean duration includes approval wait.
 
