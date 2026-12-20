@@ -104,7 +104,7 @@ try {
     assert.equal(await p.inputValue('#move [name=station]'), 'STORE');
     await p.click('#cancel-station-asset');
     await p.click('nav [data-page=scan]');
-    await p.fill('#lookup [name=code]', 'TAG-1');
+    await p.fill('[data-view=scan] #lookup [name=code]', 'TAG-1');
     await p.click('#lookup button[type=submit]');
     await p.waitForSelector('h3:text("TR-001")');
     if (!preview) {
