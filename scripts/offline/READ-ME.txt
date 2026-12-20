@@ -12,7 +12,7 @@ and quality. The address and password change each time the app starts.
 
 Try these workflows
 1. Check Overview and Kanban board. Search TR-001 or scan TAG-1 by entering
-   it under Scan trolley / bin. Choose Record departure, destination LINE,
+   it under Scan QR / tag. Choose Record departure, destination LINE,
    and a future arrival time. Confirm arrival and check Movement history.
 2. Open Approvals to review the sample operator's external request.
 3. Open NG feedback. Verify the sample repair for TR-014 as admin.

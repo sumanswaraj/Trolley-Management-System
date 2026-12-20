@@ -256,3 +256,45 @@ test('QR labels are authenticated and contain no executable inline content', asy
     await f.close();
   }
 });
+
+test('production requires an explicit database and secure sessions', async () => {
+  const { createApp } = await import('../server.mjs');
+  for (const options of [
+    {},
+    { mongoUri: 'mongodb://localhost' },
+    { mongoUri: 'mongodb://localhost', mongoDatabase: 'trolley', secureCookie: false },
+  ]) {
+    await assert.rejects(
+      createApp({ production: true, secureCookie: true, ...options }),
+      /Production requires/,
+    );
+  }
+});
+
+test('location labels require sign-in and do not change asset positions', async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const { operator } = await prepare(f);
+  const url = f.base + '/api/locations/STORE/label';
+  assert.equal((await fetch(url)).status, 401);
+  const headers = { cookie: operator };
+  const svg = await fetch(url, { headers });
+  assert.equal(svg.status, 200);
+  assert.equal(svg.headers.get('content-type'), 'image/svg+xml');
+  assert.equal((await fetch(f.base + '/api/locations/UNKNOWN/label', { headers })).status, 404);
+  assert.deepEqual((await f.request('scan?code=LOC%3ASTORE', undefined, operator)).body, {
+    kind: 'location',
+    id: 'STORE',
+  });
+  assert.equal((await f.request('scan?code=LOC%3AUnknown', undefined, operator)).status, 404);
+  assert.equal((await f.repository.trolley('TR-001')).location, 'STORE');
+  const { body } = await f.request('movements', movement(), operator);
+  const counts = async () =>
+    (await f.request('reports/data?kind=locations', undefined, f.admin)).body.rows.map((r) => [
+      r[0],
+      r[4],
+    ]);
+  assert.deepEqual(Object.fromEntries(await counts()), { LINE: 0, STORE: 0, OUT: 0 });
+  await f.request('movements/' + body.id + '/receive', {}, operator);
+  assert.deepEqual(Object.fromEntries(await counts()), { LINE: 1, STORE: 0, OUT: 0 });
+});

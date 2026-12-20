@@ -154,9 +154,9 @@ test('register, inspect and find a bin by its RFID tag', async ({ page }) => {
   for (const radio of await page.locator('fieldset label:first-of-type').all()) await radio.click();
   await page.getByRole('button', { name: 'Save inspection' }).click();
   await expect(page.locator('#criteria')).toBeEmpty();
-  await navigate(page, 'Scan trolley / bin', 'Scan trolley / bin');
-  await page.getByLabel('Asset ID or tag').fill('TAG-BN');
-  await page.getByRole('button', { name: 'Find asset' }).click();
+  await navigate(page, 'Scan QR / tag', 'Scan QR / tag');
+  await page.getByLabel('Asset ID, tag or location QR').fill('TAG-BN');
+  await page.getByRole('button', { name: 'Look up' }).click();
   await expect(page.getByRole('heading', { name: 'BN-100' })).toBeVisible();
   await expect(page.getByText('Available', { exact: true })).toBeVisible();
 });
@@ -585,4 +585,86 @@ test('each movement day reveals all three counts and can be pinned', async ({ pa
   await expect(output).toHaveText(await days.last().getAttribute('aria-label'));
   await days.last().press('Escape');
   await expect(output.locator('b')).toHaveCount(3);
+});
+
+test('generated labels decode, download and locate assets through receipt', async ({ page }) => {
+  await signIn(page);
+  await page.addScriptTag({ url: '/vendor/jsqr.js' });
+  await navigate(page, 'Locations', 'Locations');
+  async function label(id, code) {
+    await page.getByRole('button', { name: 'Generate QR for ' + id, exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.locator('a')).toBeVisible();
+    const value = await dialog.locator('img').evaluate((image) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 320;
+      const context = canvas.getContext('2d');
+      context.drawImage(image, 0, 0, 320, 320);
+      return window.jsQR(context.getImageData(0, 0, 320, 320).data, 320, 320)?.data;
+    });
+    expect(value).toBe(code);
+    const download = page.waitForEvent('download');
+    await dialog.locator('a').click();
+    expect((await download).suggestedFilename()).toContain(id + '.svg');
+    await dialog.getByText('Close').click();
+    return value;
+  }
+  const value = await label('STORE', 'LOC:STORE');
+  await page.getByText('Scan location', { exact: true }).click();
+  await page.locator('#lookup [name=code]').fill(value);
+  await page.locator('#lookup button').click();
+  await expect(page.locator('h1')).toHaveText('Store');
+  await expect(page.getByText('At this location · 1')).toBeVisible();
+  await label('TR-001', 'TR-001');
+  const sent = await application.request('movements', movement(), application.admin);
+  expect(sent.status).toBe(201);
+  await page.locator('#refresh').click();
+  await expect(page.getByText('At this location · 0')).toBeVisible();
+  await expect(page.getByText('Departed · 1')).toBeVisible();
+  await page.locator('.location-asset [data-directory]').click();
+  await expect(page.locator('h1')).toHaveText('Line');
+  await expect(page.getByText('Arriving · 1')).toBeVisible();
+  const received = await application.request(
+    'movements/' + sent.body.id + '/receive',
+    {},
+    application.admin,
+  );
+  expect(received.status).toBe(200);
+  await page.locator('#refresh').click();
+  await expect(page.getByText('At this location · 1')).toBeVisible();
+  await expect(page.getByText('Arriving · 0')).toBeVisible();
+  await page.locator('.location-asset [data-asset]').click();
+  await expect(page.locator('#lookup [name=code]')).toHaveValue('TR-001');
+  await expect(page.getByText('Current location', { exact: false })).toContainText('Line');
+});
+
+test('each setup list pages separately without clearing form fields', async ({ page }) => {
+  await page.route('**/api/state', async (route) => {
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    const json = await response.json();
+    for (const kind of ['products', 'locations'])
+      json[kind] = Array.from({ length: 23 }, (_, i) => ({
+        ...json[kind][0],
+        id: kind + i,
+        name: 'Example ' + i,
+      }));
+    await route.fulfill({ response, json });
+  });
+  await signIn(page);
+  await navigate(page, 'Plant setup', 'Plant setup');
+  await page.getByLabel('Location ID', { exact: true }).fill('ASM-01');
+  const lists = page.locator('.registered .paged-list');
+  await expect(lists).toHaveCount(2);
+  const first = lists.first();
+  const next = first.getByText('Next', { exact: true });
+  await expect(first.locator('tbody tr:visible')).toHaveCount(10);
+  await next.click();
+  await next.click();
+  await expect(first.locator('tbody tr:visible')).toHaveCount(3);
+  await expect(next).toBeDisabled();
+  await expect(lists.last().locator('tbody tr:visible')).toHaveCount(10);
+  await first.getByText('Previous', { exact: true }).click();
+  await expect(first.locator('tbody tr:visible')).toHaveCount(10);
+  await expect(page.getByLabel('Location ID', { exact: true })).toHaveValue('ASM-01');
 });

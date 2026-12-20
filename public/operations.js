@@ -11,6 +11,9 @@ import {
   optionsFor,
   dataTable,
   paginate,
+  pagedList,
+  labelButton,
+  locationLink,
 } from './ui.js';
 
 const today = (ts) => ts && new Date(ts).toDateString() === new Date().toDateString();
@@ -195,12 +198,12 @@ export function dashboard(s) {
       }</div>${page.controls}</section>
       <section class="card"><div class="row"><h3>Availability by location</h3>${go('kanban', 'View board')}</div>
         <div class="area-list">${
-          areas
-            .map((l) => {
+          pagedList(
+            areas.map((l) => {
               const n = l.available;
-              return `<div class="area">${e(l.name)}<progress max="${l.minimum || Math.max(1, ...areas.map((a) => a.available))}" value="${n}"></progress><b>${n}${l.minimum ? '/' + l.minimum : ''}</b></div>`;
-            })
-            .join('') || '<div class="empty">No locations yet</div>'
+              return `<div class="area">${locationLink(s, l.id)}<progress max="${l.minimum || Math.max(1, ...areas.map((a) => a.available))}" value="${n}"></progress><b>${n}${l.minimum ? '/' + l.minimum : ''}</b></div>`;
+            }),
+          ) || '<div class="empty">No locations yet</div>'
         }</div></section>
       <section class="card"><div class="row"><h3>Recent movements</h3>${go('history', 'View all')}</div>${timingView(s.timings)}
         ${
@@ -296,20 +299,24 @@ export const camera = `<div class="actions"><button class="btn" id="start-camera
 export function scanView(s) {
   const t = s.trolleys.find((a) => a.id === s.selected);
   return (
-    pageTitle('Scan trolley / bin', 'Use the camera, a tag reader or the permanent ID.') +
+    pageTitle(
+      'Scan QR / tag',
+      'Scan a trolley, bin or location QR code. For a location, you can also enter LOC: followed by its ID.',
+    ) +
     `<div class="grid"><section class="card">
-  ${form('lookup', inputField('Asset ID or tag', 'code', 'text', `autocomplete="off" value="${e(s.selected)}"`), 'Find asset')}${camera}</section>
+  ${form('lookup', inputField('Asset ID, tag or location QR', 'code', 'text', `autocomplete="off" value="${e(s.selected)}"`), 'Look up')}${camera}</section>
   ${
     t
       ? `<section class="card"><div class="row"><h3>${e(t.id)}</h3>${badge(t.stage)}</div>
-    <p>${e(t.kind)} · ${e(t.type)} · ${e(t.area)}</p>
+    <p>${e(t.kind)} · ${e(t.type)}</p>
+    <p>${t.move?.state === 'In Transit' ? 'Last confirmed' : 'Current location'} · ${locationLink(s, t.location)} (${e(t.location)})</p>
     ${t.move ? `<p>${route(s, t.move)} · Due ${formatTime(t.move.expected)}</p>` : ''}
     <p>Load · ${t.qty} / ${t.capacity} ${e(t.unit)} · ${e(t.product || 'Empty')} ${e(t.batch)}</p>
     <p>Home · ${e(location(s, t.home))}${t.max_kg ? ' · Max ' + t.max_kg + ' kg' : ''}${t.pm_days ? ' · PM every ' + t.pm_days + ' days' : ''}</p>
     <p>Last check · ${t.checked ? e(t.inspection) + ' · ' + formatTime(t.checked) : 'Not checked'}</p>
     <div class="actions">${t.job ? go(t.job.kind === 'PM' ? 'maintenance' : 'jobs', 'Review job', t.id) : t.stage === 'Pending' ? go('approvals', 'Review approval', t.id) : t.move || t.stage === 'Hold' ? go('inbound', 'Review receipt', t.id) : go('checks', 'Inspect asset', t.id) + (t.active ? go('movement', 'Record departure', t.id) + go('jobs', 'Report defect', t.id) : '')}</div>
     ${t.stage === 'In Use' ? `<button class="btn mt" id="unload" data-version="${t.version}">Confirm unload</button>` : ''}
-    <p><a href="/api/trolleys/${encodeURIComponent(t.id)}/label" target="_blank" rel="noopener">Print QR label</a></p>${assetTools(s, t)}</section>`
+    <p>${labelButton('trolleys', t.id)}</p>${assetTools(s, t)}</section>`
       : ''
   }</div>
     ${

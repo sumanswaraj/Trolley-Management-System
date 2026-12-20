@@ -63,3 +63,13 @@ test('MongoDB persists across restarts, serializes two app instances and rolls b
   assert.equal(body.movements[0].state, 'Received');
   assert.ok(!JSON.stringify(body).includes('password'));
 });
+
+test('new production databases enforce location grants from first startup', async (t) => {
+  const app = await fixture(':memory:', { production: true, secureCookie: true });
+  t.after(() => app.close());
+  const { operator } = await prepare(app);
+  assert.equal((await app.repository.settings()).scope_operations, 1);
+  assert.equal((await app.request('movements', movement(), operator)).status, 403);
+  assert.equal((await app.request('users', undefined, operator)).status, 403);
+  assert.equal((await app.request('scan?code=LOC%3ALINE', undefined, operator)).body.id, 'LINE');
+});

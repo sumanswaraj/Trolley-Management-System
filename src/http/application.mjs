@@ -39,15 +39,18 @@ const STATIC_FILES = {
 export async function createApp({
   mongoUri,
   mongoDatabase,
+  production = false,
   dbPath = join(projectRoot, 'data', 'trolley.sqlite'),
   adminPassword = process.env.ADMIN_PASSWORD,
   secureCookie = process.env.SECURE_COOKIE === 'true',
   deviceEncryptionKey = process.env.DEVICE_ENCRYPTION_KEY,
   logger = (record) => console.log(JSON.stringify(record)),
 } = {}) {
+  if (production && (!mongoUri?.trim() || !mongoDatabase?.trim() || !secureCookie))
+    throw new Error('Production requires MONGODB_URI, MONGODB_DB and SECURE_COOKIE=true.');
   if (mongoDatabase && !mongoUri) throw new Error('MONGODB_DB requires MONGODB_URI');
   const repository = mongoUri
-    ? await (await import('../mongo.mjs')).openMongo(mongoUri, mongoDatabase)
+    ? await (await import('../mongo.mjs')).openMongo(mongoUri, mongoDatabase, production)
     : openDatabase(dbPath);
   let accounts;
   try {
@@ -192,15 +195,15 @@ export async function createApp({
             response.end(file.buffer);
           };
         }
-        const labelRoute = pathname.match(/^\/api\/trolleys\/([^/]+)\/label$/);
+        const labelRoute = pathname.match(/^\/api\/(trolleys|locations)\/([^/]+)\/label$/);
         if (labelRoute && request.method === 'GET') {
           let id;
           try {
-            id = decodeURIComponent(labelRoute[1]);
+            id = decodeURIComponent(labelRoute[2]);
           } catch {
-            fail(400, 'Invalid trolley ID');
+            fail(400, 'Invalid label ID');
           }
-          const svg = await labels.svg(id);
+          const svg = await labels.svg(id, labelRoute[1]);
           return () => {
             response.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
             response.writeHead(200, {
@@ -237,9 +240,7 @@ export async function createApp({
         }
         if (pathname === '/api/scan' && request.method === 'GET') {
           const code = url.searchParams.get('code') || '';
-          const asset = await repository.scan(code, code);
-          if (!asset) fail(404, 'Unknown asset or tag');
-          return reply(200, asset);
+          return reply(200, await labels.scan(code));
         }
         if (pathname === '/api/reports/pm' && request.method === 'GET')
           return reply(200, await plant.report(url.searchParams));

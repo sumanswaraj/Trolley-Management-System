@@ -28,7 +28,7 @@ function resetPages() {
 let selected = '';
 let generation = 0;
 import { QrScanner } from './scanner.js';
-import { api } from './api.js';
+import { api, labelUrl } from './api.js';
 import { loginView, workspaceView, fleetTable } from './views.js';
 
 const application = document.getElementById('app');
@@ -188,6 +188,7 @@ function discardDraft() {
 }
 function render() {
   const previousPage = application.querySelector('.content')?.dataset.view;
+  const previousTitle = application.querySelector('.content h1')?.textContent;
   const refreshFocused = document.activeElement?.id === 'refresh';
   stopCamera();
   state.selected = selected;
@@ -222,7 +223,11 @@ function render() {
     if (filters.product) document.getElementById('search').value = filters.product;
     filterFleet();
   }
-  if (previousPage !== currentPage) {
+  if (
+    previousPage !== currentPage ||
+    (currentPage === 'locations' &&
+      previousTitle !== application.querySelector('.content h1')?.textContent)
+  ) {
     const title = application.querySelector('.content h1');
     if (title) {
       title.tabIndex = -1;
@@ -428,7 +433,13 @@ application.addEventListener('submit', async (event) => {
       return;
     }
     if (formId === 'lookup') {
-      selected = (await api('scan?code=' + encodeURIComponent(input.code.trim()))).id;
+      const match = await api('scan?code=' + encodeURIComponent(input.code.trim()));
+      if (match.kind === 'location') {
+        resetPages();
+        selected = '';
+        filters.location = match.id;
+        currentPage = 'locations';
+      } else selected = match.id;
       await refresh();
       return;
     }
@@ -590,7 +601,7 @@ function filterFleet() {
     (t) =>
       (!stage || t.stage === stage) &&
       (!group || state.locations.find((l) => l.id === t.location)?.area === group) &&
-      (!area || t.location === area) &&
+      (!area || (t.location === area && t.move?.state !== 'In Transit')) &&
       (!type || type === t.type) &&
       matches(state, t, search.value),
   );
@@ -687,6 +698,58 @@ function download(blob, name) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
+function showLabel(kind, id) {
+  const item = state[kind].find((row) => row.id === id);
+  const place = kind === 'locations';
+  const dialog = document.createElement('dialog');
+  dialog.id = 'label-dialog';
+  dialog.setAttribute('aria-labelledby', 'label-title');
+  dialog.innerHTML = `<div class="row"><h3 id="label-title">QR label</h3><button class="btn" id="close-label">Close</button></div>
+    <div class="qr-sheet">
+      <b>${place ? 'Location' : escape(item.kind || 'Trolley')}</b>
+      <img width="240" height="240" alt="QR code for ${escape(id)}">
+      <strong>${escape(id)}</strong>
+      <span>${escape(place ? item.name : item.type)}</span>
+    </div>
+    <p role="status">Generating label…</p>
+    <div class="actions" hidden><a class="btn">Download SVG</a><button id="print-label" class="btn primary">Print label</button></div>`;
+  const image = dialog.querySelector('img');
+  const link = dialog.querySelector('a');
+  const status = dialog.querySelector('[role=status]');
+  const url = labelUrl(kind, id);
+  image.onload = () => {
+    status.hidden = true;
+    link.href = url;
+    link.download = (place ? 'Location-' : 'Asset-') + id + '.svg';
+    dialog.querySelector('.actions').hidden = false;
+  };
+  image.onerror = () => {
+    status.textContent = 'Could not generate this label. Refresh and check the ID for conflicts.';
+    image.hidden = true;
+  };
+  image.src = url;
+  dialog.querySelector('#close-label').onclick = () => dialog.close();
+  dialog.querySelector('#print-label').onclick = () => window.print();
+  dialog.onclose = () => dialog.remove();
+  application.append(dialog);
+  dialog.showModal();
+}
+
+function turnList(button) {
+  const list = button.closest('.paged-list');
+  const pages = list.querySelectorAll('[data-list-page]');
+  const number = list.querySelector('[data-list-number]');
+  const page = Number(number.textContent) - 1 + Number(button.dataset.listStep);
+  if (!pages[page]) return;
+  pages.forEach((group, i) => (group.hidden = i !== page));
+  number.textContent = page + 1;
+  const [previous, next] = list.querySelectorAll('[data-list-step]');
+  previous.disabled = page === 0;
+  next.disabled = page === pages.length - 1;
+  if (button.disabled) (next.disabled ? previous : next).focus({ preventScroll: true });
+  list.scrollIntoView({ block: 'nearest' });
+}
+
 async function startCamera() {
   const video = document.getElementById('scan-video');
   const status = document.getElementById('scan-status');
@@ -700,7 +763,21 @@ async function startCamera() {
         form.requestSubmit();
         return true;
       }
-      const trolley = state.trolleys.find((record) => record.id === value.trim());
+      const code = value.trim();
+      const trolley = state.trolleys.find((record) => record.id === code);
+      if (code.startsWith('LOC:') && state.locations.some((l) => l.id === code.slice(4))) {
+        if (trolley) {
+          status.textContent = 'Ambiguous label. Select the destination manually.';
+          return false;
+        }
+        const form = document.getElementById('move');
+        form.elements.destination.value = code.slice(4);
+        updateLoad(false);
+        saveDraft(form);
+        status.textContent = 'Destination selected. Check the movement before saving.';
+        document.getElementById('stop-camera').hidden = true;
+        return true;
+      }
       if (!trolley) {
         status.textContent = 'QR value does not match a registered trolley.';
         return false;
@@ -721,7 +798,7 @@ async function startCamera() {
       document.getElementById('stop-camera').hidden = true;
     },
   );
-  status.textContent = 'Allow camera access, then point at the trolley QR label.';
+  status.textContent = 'Allow camera access, then point at a trolley or location QR label.';
   document.getElementById('stop-camera').hidden = false;
   try {
     await scanner.start();
@@ -734,8 +811,10 @@ async function startCamera() {
 application.addEventListener('click', async (event) => {
   const button = event.target.closest('button');
   if (!button || mutationPending || (button.form && button.type === 'submit')) return;
+  if (button.dataset.listStep) return turnList(button);
   try {
-    if (button.matches('.lane-more')) {
+    if (button.dataset.label) showLabel(button.dataset.label, button.dataset.id);
+    else if (button.matches('.lane-more')) {
       const expand = button.getAttribute('aria-expanded') === 'false';
       button.setAttribute('aria-expanded', String(expand));
       button.textContent = expand ? 'Show less' : 'Show more';
@@ -755,7 +834,8 @@ application.addEventListener('click', async (event) => {
         button.dataset.directory === 'locations'
           ? { location: button.dataset.id }
           : { product: button.dataset.id };
-      currentPage = 'fleet';
+      currentPage = button.dataset.directory === 'locations' ? 'locations' : 'fleet';
+      selected = '';
       await refresh();
       window.scrollTo(0, 0);
     } else if (button.id === 'template') {
@@ -958,7 +1038,7 @@ setInterval(async () => {
     !state ||
     mutationPending ||
     scanner ||
-    application.querySelector('form') ||
+    application.querySelector('form,dialog[open]') ||
     application.querySelector('nav.expanded') ||
     application.querySelector('#quick')?.value ||
     application.querySelector('#search') ||

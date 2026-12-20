@@ -2,6 +2,12 @@
 
 Version 0.4.0 is a runnable full-stack plant pilot with a responsive UI, authenticated Node.js API, MongoDB or SQLite storage, configurable plant policies and a signed reader-observation interface. Code is separated into views, controllers, services, validation, security, database access and versioned migrations.
 
+## Server installation
+
+[Download the server ZIP](https://github.com/sumanswaraj/Trolley-Management-System/raw/refs/heads/offline-downloads/Smart-Trolley-Server.zip) · [Production setup and module integration](docs/PRODUCTION.md)
+
+The server ZIP includes the MongoDB configuration template, application source, lockfile and HTTPS deployment files. Start with `npm run start:production`. Review grants in Plant rules. New production databases require assigned location rights for operator movements.
+
 ## Offline downloads
 
 [Download the HTML preview, Windows x64 package or Node.js package](https://github.com/sumanswaraj/Trolley-Management-System/tree/offline-downloads). The self-contained test launches with sample data in memory. Closing it discards changes. For persistent use, follow the installation steps below.
@@ -14,6 +20,10 @@ Open **Configure → Bulk upload** as an Admin, Plant Manager or Supervisor. Dow
 
 Choose **Load columns**, check the mapping, then select **Preview import**. Existing IDs are protected by default. Select **Update matching IDs** to edit metadata while keeping blank fields unchanged. Review the proposed changes before selecting **Apply import**. A row error or stale preview prevents the entire batch from being applied. Newly registered assets need a passing commissioning check.
 
+## Locations and QR labels
+
+Use **Locations → Add location** for each physical station or bay. Select a location to see the assets there, arriving and departed. The initial location comes from asset registration. Receipt confirms a new location. **QR label** on Trolley fleet and Locations opens a printable label and an SVG download. Scan a location using **Scan QR / tag**, or use the camera on **Move / scan** to set the destination. A location code starts with `LOC:`. Scanning alone never changes inventory.
+
 ## Movements and reports
 
 - Each Kanban column opens and closes from its heading. Each column shows up to four compact cards. **Show more** reveals full details and any remaining assets within that column. **Show less** returns to the compact view. On Overview, hover, click or tap a fleet slice or movement day to inspect counts. The legend also works with a keyboard.
@@ -22,7 +32,7 @@ Choose **Load columns**, check the mapping, then select **Preview import**. Exis
 
 - **Movement history** displays ten records per page. Use **More filters** to narrow by date, operator, location, asset, product, movement type or state. CSV, Excel and PDF include all matching rows within the export limits.
 - **Reports** includes daily movements, history, exceptions, fleet utilization, occupancy, batches, overdue assets, outside plant, returns, maintenance and analytics. The date range applies to requests. Arrival and return performance use actual receipt dates. Current plant reports show the live snapshot. For more than 2,000 PDF rows or 20,000 movement requests, narrow the date range.
-- **Scan trolley / bin** shows the current load, recent receipts and inspection results. Managers can edit an asset or put it into maintenance. **Alerts** includes issue review, product mismatches and personal notifications. Reminders appear in the app.
+- **Scan QR / tag** shows the current load, recent receipts and inspection results. Managers can edit an asset or put it into maintenance. **Alerts** includes issue review, product mismatches and personal notifications. Reminders appear in the app.
 - Back up the database and configuration before updating. SQLite migration 006 applies on startup. MongoDB uses the same workflows with native collections and transactions.
 
 ## Connected private demo
@@ -63,7 +73,7 @@ The original supplied demo is preserved as public/prototype.html for reference. 
 
 SQLite applies migration 005 automatically. Back up the SQLite database before upgrading. Existing assets keep their status. Newly registered assets, including those created by API clients, stay inactive until a supervisor or administrator submits a passing inspection through `POST /api/operations` with action `inspect`. Trolleys require label, wheels, brake, frame, slots and clean. Bins require label, body and clean. Each value must be `OK` or `NG`.
 
-- Use Scan trolley / bin to find an asset by ID, camera or registered tag. Confirm unloading only after removing the entire load.
+- Use Scan QR / tag to find an asset by ID, camera or registered tag. Confirm unloading only after removing the entire load.
 - A failed daily inspection opens a repair ticket and blocks movement. A label-only fault on an active asset generates a re-tag alert. Verify the displayed inspection criteria against the manufacturer's standards before use.
 - Supervisors or administrators take repair jobs and enter work and test results. The reporter accepts or reopens a repair. After two hours a supervisor or administrator can verify it. A technician cannot sign off their own work. Job photos are compressed and stored in the selected database, visible to signed-in plant users.
 - Set a preventive maintenance interval in days at registration or in Maintenance. Work blocks departures once started. Independent sign-off by a manager or Quality User schedules the next cycle. The monthly report groups work by UTC due month.

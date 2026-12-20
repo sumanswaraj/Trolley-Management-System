@@ -29,5 +29,7 @@ zip -qr -3 Smart-Trolley-Windows-x64.zip Smart-Trolley
 unzip -tq Smart-Trolley-Windows-x64.zip
 unzip -q Smart-Trolley-Node24.zip -d verify
 node "$root/scripts/offline/check.mjs"
+bash "$root/scripts/build-production.sh"
+cp "$out/Smart-Trolley-Server.zip" .
 sha256sum Smart-Trolley-*.{html,zip} > SHA256SUMS
 cp SHA256SUMS Smart-Trolley-*.{html,zip} "$out/"

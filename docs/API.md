@@ -15,6 +15,8 @@ POST routes accept JSON up to 32 KiB. The manager-only import endpoint accepts u
 | /api/locations             | POST   | Admin/Supervisor: id, name, external boolean                                                                                                 |
 | /api/products              | POST   | Admin/Supervisor: id, name, category, unit (default pcs)                                                                                     |
 | /api/trolleys              | POST   | Admin/Supervisor: id, type, capacity, unit (default pcs), location                                                                           |
+| /api/locations/:id/label   | GET    | Authenticated SVG QR encoding LOC: followed by the location ID                                                                               |
+| /api/scan?code=            | GET    | Authenticated asset or tag lookup returns id. Location QR lookup returns kind=location and id. Ambiguous codes return 409.                   |
 | /api/trolleys/:id/label    | GET    | Authenticated: SVG QR encoding the exact trolley ID                                                                                          |
 | /api/movements             | POST   | Authenticated, scoped source: trolley, destination, product or null, batch, qty, expected (epoch ms), version, key, optional exceptionReason |
 | /api/movements/:id/approve | POST   | Independent permitted approver; optional reason, required for exceptions                                                                     |

@@ -1544,3 +1544,116 @@ details form {
     font-size: 11px;
   }
 }
+.location-asset {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.location-asset .link {
+  text-align: left;
+}
+@media (max-width: 1150px) {
+  .location-asset {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .location-asset [data-label] {
+    justify-self: start;
+  }
+}
+[data-label] {
+  white-space: nowrap;
+}
+#label-dialog {
+  width: min(380px, 94vw);
+}
+#label-dialog .actions {
+  justify-content: center;
+}
+.qr-sheet {
+  background: white;
+  color: #122640;
+  text-align: center;
+  margin: 16px auto;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.qr-sheet img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: auto;
+}
+.qr-sheet strong {
+  display: block;
+  font-size: 22px;
+}
+@media print {
+  body:has(#label-dialog[open]) :is(.shell, .sample, #notice),
+  #label-dialog > :not(.qr-sheet),
+  .paged-list .pager {
+    display: none !important;
+  }
+  #label-dialog {
+    position: static;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+    margin: 0 auto;
+  }
+  #label-dialog::backdrop {
+    background: transparent;
+  }
+  .paged-list tbody[hidden] {
+    display: table-row-group !important;
+  }
+}
+@media (max-width: 700px) {
+  .locations-table table,
+  .locations-table tbody {
+    display: block;
+  }
+  .locations-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .locations-table tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .locations-table td {
+    min-width: 0;
+    border: none;
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+  .locations-table td:first-child {
+    grid-column: 1/3;
+  }
+  .locations-table td:nth-child(2) {
+    grid-column: 1/-1;
+    color: var(--muted);
+  }
+  .locations-table td:last-child {
+    grid-area: 1/3;
+    justify-self: end;
+  }
+  .locations-table td[data-name]::before {
+    content: attr(data-name);
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .locations-table .link {
+    text-align: left;
+  }
+}

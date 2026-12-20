@@ -35,7 +35,7 @@ const initialSettings = {
 };
 const collectionName = (name) => 'st_' + name;
 
-export async function openMongo(uri, database) {
+export async function openMongo(uri, database, restrictLocations = false) {
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 10000, promoteBuffers: true });
   try {
     await client.connect();
@@ -76,7 +76,7 @@ export async function openMongo(uri, database) {
     await collection('sessions').createIndex({ expires: 1 });
     await collection('plant_settings').updateOne(
       { id: 1 },
-      { $setOnInsert: initialSettings },
+      { $setOnInsert: { ...initialSettings, scope_operations: Number(restrictLocations) } },
       { upsert: true },
     );
     await collection('counters').updateOne(

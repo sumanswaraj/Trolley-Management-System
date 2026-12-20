@@ -1,5 +1,6 @@
 import { reportData } from './Smart-Trolley/src/services/reports.mjs';
 import { deadlines } from './Smart-Trolley/src/services/follow-up.mjs';
+import { labelService } from './Smart-Trolley/src/services/labels.mjs';
 import { sample } from './Smart-Trolley/sample.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 const { admin, db, policies, ops, readers, accounts, reports, masters } = await sample();
@@ -31,6 +32,17 @@ for (const kind of [
 ]) {
   fixture.reports[kind] = await reportData(db, ops, new URLSearchParams({ kind }));
 }
+const labels = labelService(db);
+const labelImages = [];
+for (const kind of ['trolleys', 'locations']) {
+  for (const { id } of fixture.state[kind]) {
+    const svg = await labels.svg(id, kind);
+    labelImages.push([
+      kind + '/' + id,
+      'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64'),
+    ]);
+  }
+}
 db.close();
 const read = (name) => readFileSync('Smart-Trolley/public/' + name, 'utf8');
 const data = (source) => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
@@ -48,6 +60,8 @@ for (const name of [
 ])
   map['preview-' + name] = data(rewrite(read(name + '.js')));
 map['preview-api'] = data(`
+const images = new Map(${JSON.stringify(labelImages)});
+export const labelUrl = (kind,id) => images.get(kind + '/' + id);
 const fixture=${JSON.stringify(fixture)};
 const delta=Date.now()-${Date.now()};
 const adjusted=JSON.parse(JSON.stringify(fixture),(k,v)=>typeof v==='number'&&v>1000000000000?v+delta:v);
@@ -57,6 +71,10 @@ export async function api(path,body){
   const query=new URLSearchParams(search);
   if(key==='scan'){
     const code=query.get('code').toLowerCase();
+    if (code.startsWith('loc:')) {
+      const place=adjusted.state.locations.find(l=>l.id.toLowerCase()===code.slice(4));
+      if(place)return {kind:'location',id:place.id};
+    }
     const tag=adjusted.readers.tags.find(t=>t.tag.toLowerCase()===code);
     const asset=adjusted.state.trolleys.find(t=>t.id.toLowerCase()===code||t.id===tag?.trolley);
     if(!asset)throw new Error('Unknown ID or tag');

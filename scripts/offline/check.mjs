@@ -81,6 +81,19 @@ try {
       assert.equal(await cards.count(), Math.min(count, 4));
     }
     await p.click('nav [data-page=scan]');
+    await p.fill('#lookup [name=code]', 'LOC:STORE');
+    await p.click('#lookup button[type=submit]');
+    await p.waitForSelector('h1:text("Main stores")');
+    for (const kind of ['locations', 'trolleys']) {
+      await p
+        .locator('[data-label="' + kind + '"]')
+        .first()
+        .click();
+      await p.waitForSelector('#label-dialog a');
+      assert.ok(await p.locator('#label-dialog img').evaluate((img) => img.naturalWidth > 0));
+      await p.click('#close-label');
+    }
+    await p.click('nav [data-page=scan]');
     await p.fill('#lookup [name=code]', 'TAG-1');
     await p.click('#lookup button[type=submit]');
     await p.waitForSelector('h3:text("TR-001")');

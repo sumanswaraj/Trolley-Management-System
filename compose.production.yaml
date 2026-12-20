@@ -2,7 +2,10 @@
 services:
   trolley:
     environment:
+      NODE_ENV: production
       SECURE_COOKIE: 'true'
+      MONGODB_URI: ${MONGODB_URI:?Set the MongoDB replica set or Atlas URI}
+      MONGODB_DB: ${MONGODB_DB:?Set a dedicated plant database}
   proxy:
     image: caddy:2-alpine
     ports:

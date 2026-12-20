@@ -9,6 +9,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   let app;
   try {
     app = await createApp({
+      production: process.argv.includes('--production') || process.env.NODE_ENV === 'production',
       mongoUri: process.env.MONGODB_URI,
       mongoDatabase: process.env.MONGODB_DB,
     });

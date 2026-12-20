@@ -9,6 +9,9 @@ import {
   canManagePlant,
   pageTitle,
   paginate,
+  pagedList,
+  labelButton,
+  locationLink,
 } from './ui.js';
 
 export const reportOptions = {
@@ -135,9 +138,9 @@ function charts(rows) {
     'Return hours',
   ]
     .map((label) => {
-      const points = rows.filter(([name]) => name === label).slice(0, 10);
+      const points = rows.filter(([name]) => name === label);
       const max = Math.max(1, ...points.map((r) => r[2]));
-      return `<section><h3>${label}</h3>${points.map(([, key, n]) => `<div class="area">${e(key)}<progress value="${n}" max="${max}"></progress>${n}</div>`).join('') || '<p class="hint">No activity</p>'}</section>`;
+      return `<section><h3>${label}</h3>${pagedList(points.map(([, key, n]) => `<div class="area">${e(key)}<progress value="${n}" max="${max}"></progress>${n}</div>`)) || '<p class="hint">No activity</p>'}</section>`;
     })
     .join('')}</div>`;
 }
@@ -156,7 +159,7 @@ export function alertsView(s) {
        `<tr><td>${asset(i.trolley)}</td><td>${e(i.issue)}</td><td>${e(i.priority)}</td><td>${e(i.stage)}<small>${e(i.note)}</small></td><td>${formatTime(i.updated)}</td><td>${decide ? (i.stage === 'Resolved' ? ['Reopen'] : i.stage === 'Open' ? ['Acknowledge', 'Resolve'] : ['Resolve']).map((action) => `<button class="btn" data-follow="${action.toLowerCase()}" data-version="${i.version}" data-id="${i.id}">${action}</button>`).join('') : ''}</td></tr>`,
    ),
  )}${controls}</section>
- <section class="card mt"><h3>My notifications</h3>${(s.notices || []).map((n) => `<div class="row"><p>${asset(n.trolley)} · ${e(n.message)}<small>${formatTime(n.created)}</small></p>${n.seen ? '' : `<button class="btn" data-follow="read" data-id="${n.id}">Mark read</button>`}</div>`).join('') || 'No notifications'}</section>`
+ <section class="card mt"><h3>My notifications</h3>${pagedList((s.notices || []).map((n) => `<div class="row"><p>${asset(n.trolley)} · ${e(n.message)}<small>${formatTime(n.created)}</small></p>${n.seen ? '' : `<button class="btn" data-follow="read" data-id="${n.id}">Mark read</button>`}</div>`)) || 'No notifications'}</section>`
   );
 }
 export function overdueView(s) {
@@ -188,27 +191,67 @@ export function assetTools(s, t) {
  ${canManagePlant(s.user) ? `<details><summary>Edit asset</summary>${form('edit-asset', hidden + `<input type="hidden" name="version" value="${t.version}">` + inputField('Type', 'type', 'text', `value="${e(t.type)}"`) + inputField('Capacity', 'capacity', 'number', `min="1" step="any" value="${t.capacity}"`) + `<label>Photo<input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>${t.active ? '<label class="check"><input type="checkbox" name="deactivate">Deactivate asset</label>' : '<p>Pass inspection to activate this asset.</p>'}`, 'Save changes')}</details>` : ''}`;
 }
 
+function locationDetails(s, place) {
+  const here = [],
+    inbound = [],
+    outbound = [];
+  for (const trolley of s.trolleys) {
+    const move = trolley.move;
+    if (move?.state === 'In Transit') {
+      if (move.destination === place.id) inbound.push(trolley);
+      if (move.source === place.id) outbound.push(trolley);
+    } else if (trolley.location === place.id) here.push(trolley);
+  }
+  const list = (title, rows, direction) => `<section class="card mt">
+    <h3>${title} · ${rows.length}</h3>
+    ${
+      pagedList(
+        rows.map(
+          (t) => `<article class="location-asset">
+      <div>${asset(t.id)}<small>${e(t.type)} · ${e(t.kind)}</small></div>
+      <div>${direction ? `${direction === 'source' ? 'From' : 'To'} ${locationLink(s, t.move[direction])}<small>Due ${formatTime(t.move.expected)}</small>` : e(t.stage)}</div>
+      <div>${t.qty ? `${e(t.batch)} · ${e(t.qty)} / ${e(t.capacity)}` : 'Empty'}</div>
+      ${labelButton('trolleys', t.id)}
+    </article>`,
+        ),
+      ) || '<p class="hint">No assets</p>'
+    }
+    </section>`;
+  return `<button class="link" data-page="locations">← All locations</button>
+    <div class="heading mt"><h1>${e(place.name)}</h1>${labelButton('locations', place.id)}</div>
+    <p class="subtitle">${e(place.id)} · ${e(place.external ? 'Outside plant' : place.area || 'Other')}${place.bays ? ' · ' + e(place.bays) + ' bays' : ''} · Minimum available ${e(place.minimum || 0)}</p>
+    ${list('At this location', here)}
+    <div class="grid">${list('Arriving', inbound, 'source')}${list('Departed', outbound, 'destination')}</div>`;
+}
+
 export function directory(s, page) {
   const locations = page === 'locations';
+  const place = locations && s.locations.find((l) => l.id === s.filters?.location);
+  if (place) return locationDetails(s, place);
   const { items, controls } = paginate(s, locations ? s.locations : s.products);
   return (
     pageTitle(
       locations ? 'Locations' : 'Products and materials',
       locations
-        ? 'Select a location to see its assets.'
+        ? 'Select a location to see assets on site, arrivals and departures.'
         : 'Select a product to see its current loads.',
     ) +
-    `<section class="card">${dataTable(
+    (locations
+      ? `<div class="actions"><button class="btn" data-page="scan">Scan location</button>${canManagePlant(s.user) ? '<button class="btn primary" data-page="masters">Add location</button>' : ''}</div>`
+      : '') +
+    `<section class="card mt ${locations ? 'locations-table' : ''}">${dataTable(
       locations
-        ? ['Location', 'Area', 'Assets / bays', 'Available', 'Minimum']
+        ? ['Location', 'Area', 'On site / bays', 'Available', 'Minimum', 'Label']
         : ['Product', 'Part number', 'Customer', 'Group', 'Pack size', 'On assets'],
       items.map((item) => {
         const rows = s.trolleys.filter((t) =>
-          locations ? t.location === item.id : t.product === item.id,
+          locations
+            ? t.location === item.id && t.move?.state !== 'In Transit'
+            : t.product === item.id,
         );
         const link = `<button class="link" data-directory="${page}" data-id="${e(item.id)}">${e(item.name)}</button><small>${e(item.id)}</small>`;
         return locations
-          ? `<tr><td>${link}</td><td>${e(item.external ? 'Outside plant' : item.area || 'Other')}</td><td>${rows.length} / ${item.bays || '—'}</td><td>${rows.filter((t) => t.stage === 'Available').length}</td><td>${item.minimum || 0}</td></tr>`
+          ? `<tr><td>${link}</td><td>${e(item.external ? 'Outside plant' : item.area || 'Other')}</td><td data-name="On site / bays">${rows.length} / ${item.bays || '—'}</td><td data-name="Available">${rows.filter((t) => t.stage === 'Available').length}</td><td data-name="Minimum">${item.minimum || 0}</td><td>${labelButton('locations', item.id)}</td></tr>`
           : `<tr><td>${link}</td><td>${e(item.part_number || item.id)}</td><td>${e(item.customer)}</td><td>${e(item.part_group || item.category)}</td><td>${item.packaging_qty || '—'}</td><td>${rows.reduce((sum, t) => sum + t.qty, 0)} ${e(item.unit)}</td></tr>`;
       }),
     )}${controls}${downloadButtons({ kind: page })}</section>`

@@ -18,6 +18,8 @@ import { policyView } from './policy-views.js';
 import { readerView } from './reader-views.js';
 import {
   icon,
+  labelButton,
+  locationLink,
   escapeHtml as escape,
   formatTime,
   canManagePlant,
@@ -56,17 +58,21 @@ export function loginView() {
 }
 
 export function fleetTable(state, trolleys = state.trolleys) {
+  const position = (t) =>
+    t.move?.state === 'In Transit'
+      ? `${locationLink(state, t.move.source)} → ${locationLink(state, t.move.destination)}`
+      : locationLink(state, t.location);
   const desktop = dataTable(
     ['ID', 'Type', 'Location', 'State', 'Product / batch', 'Load', 'Label'],
     trolleys.map(
       (trolley) => `<tr>
     <td><button class="link" data-page="scan" data-asset="${escape(trolley.id)}">${escape(trolley.id)}</button></td>
     <td>${escape(trolley.type)}</td>
-    <td>${escape(locationName(state, trolley.location))}</td>
+    <td>${position(trolley)}</td>
     <td>${badge(trolley.stage || trolley.status)}</td>
     <td>${escape(productName(state, trolley.product))}<div class="hint">${escape(trolley.batch)}</div></td>
     <td>${trolley.qty} / ${trolley.capacity} ${escape(trolley.unit || 'pcs')}</td>
-    <td><a href="/api/trolleys/${encodeURIComponent(trolley.id)}/label" target="_blank" rel="noopener">QR label</a></td>
+    <td>${labelButton('trolleys', trolley.id)}</td>
   </tr>`,
     ),
   );
@@ -75,12 +81,12 @@ export function fleetTable(state, trolleys = state.trolleys) {
         .map(
           (trolley) => `<article class="mobile-trolley">
     <div class="card-heading"><h3><button class="link" data-page="scan" data-asset="${escape(trolley.id)}">${escape(trolley.id)}</button></h3>${badge(trolley.stage || trolley.status)}</div>
-    <dl><dt>Location</dt><dd>${escape(locationName(state, trolley.location))}</dd>
+    <dl><dt>Location</dt><dd>${position(trolley)}</dd>
       <dt>Type</dt><dd>${escape(trolley.type)}</dd>
       <dt>Product</dt><dd>${escape(productName(state, trolley.product))}</dd>
       <dt>Batch</dt><dd>${escape(trolley.batch || '—')}</dd>
       <dt>Load</dt><dd>${trolley.qty} / ${trolley.capacity} ${escape(trolley.unit || 'pcs')}</dd></dl>
-    <a href="/api/trolleys/${encodeURIComponent(trolley.id)}/label" target="_blank" rel="noopener">QR label</a>
+    ${labelButton('trolleys', trolley.id)}
   </article>`,
         )
         .join('')
@@ -206,10 +212,10 @@ function mastersView(state) {
       title + '<div class="callout">A supervisor or administrator can configure the plant.</div>'
     );
   return `${title}<div class="actions"><button class="btn" data-page="import">Upload a CSV</button></div><div class="grid mt">
-    <section class="card"><h3>Location</h3>
+    <section class="card"><h3>Location</h3><p class="hint">Give each physical bay or station a unique ID. Use one location with a bay capacity for a shared parking area.</p>
       ${form(
         'locations',
-        inputField('Location ID', 'id') +
+        inputField('Location ID', 'id', 'text', 'maxlength="40" placeholder="ASM-01"') +
           inputField('Name', 'name') +
           inputField('Minimum available assets', 'minimum', 'number', 'min="0" value="0"') +
           selectField(
@@ -227,10 +233,10 @@ function mastersView(state) {
     </section>
     <section class="card registered"><div class="row"><h3>Registered records</h3><button class="btn" data-page="register">Register asset</button></div>
       ${dataTable(
-        ['Location ID', 'Name', 'Minimum'],
+        ['Location', 'QR', 'Minimum'],
         state.locations.map(
           (location) =>
-            `<tr><td>${escape(location.id)}</td><td>${escape(location.name)}${location.external ? ' · Outside plant' : ''}</td><td>${location.minimum || 0}</td></tr>`,
+            `<tr><td>${locationLink(state, location.id)}<small>${escape(location.id)}</small></td><td>${labelButton('locations', location.id)}</td><td>${location.minimum || 0}</td></tr>`,
         ),
       )}
       ${dataTable(
@@ -417,7 +423,7 @@ export function workspaceView(state, page) {
     [
       'Operate',
       [
-        ['scan', 'Scan trolley / bin', 'readers'],
+        ['scan', 'Scan QR / tag', 'readers'],
         ['movement', 'Move / scan'],
         ['approvals', 'Approvals', 'approvals', pending],
         ['checks', 'Daily health check', 'check'],

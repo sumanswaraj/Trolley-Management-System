@@ -176,7 +176,7 @@ export async function reportData(db, plant, query) {
         'Location occupancy',
         ['ID', 'Name', 'Area', 'Bays', 'Assets', 'Available', 'Minimum'],
         locations.map((l) => {
-          const assets = fleet.filter((t) => t.location === l.id);
+          const assets = fleet.filter((t) => t.location === l.id && t.status !== 'In Transit');
           return [
             l.id,
             l.name,

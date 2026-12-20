@@ -37,12 +37,37 @@ export function form(id, fields, submitLabel) {
     <button type="submit">${submitLabel}</button>
   </form>`;
 }
+export function labelButton(kind, id) {
+  return `<button class="link" data-label="${kind}" data-id="${escapeHtml(id)}" aria-label="Generate QR for ${escapeHtml(id)}">${icon('readers')} QR label</button>`;
+}
+export function locationLink(s, id) {
+  const name = s.locations.find((l) => l.id === id)?.name || id;
+  return `<button class="link" data-directory="locations" data-id="${escapeHtml(id)}">${escapeHtml(name)}</button>`;
+}
+
+export function pagedList(rows, headers) {
+  const pages = [];
+  const tag = headers ? 'tbody' : 'div';
+  for (let start = 0; start < rows.length; start += 10) {
+    pages.push(
+      `<${tag} data-list-page="${start / 10}" ${start ? 'hidden' : ''}>${rows.slice(start, start + 10).join('')}</${tag}>`,
+    );
+  }
+  const content = headers
+    ? `<div class="table"><table>
+    <thead><tr>${headers.map((header) => `<th>${header}</th>`).join('')}</tr></thead>
+    ${pages.join('')}
+  </table></div>`
+    : pages.join('');
+  if (pages.length <= 1) return content;
+  return `<div class="paged-list">${content}<div class="pager">
+    <span role="status">Page <span data-list-number>1</span> of ${pages.length} · ${rows.length} records</span>
+    <div class="actions"><button type="button" class="btn" data-list-step="-1" disabled>Previous</button><button type="button" class="btn" data-list-step="1">Next</button></div>
+  </div></div>`;
+}
 export function dataTable(headers, rows) {
   if (!rows.length) return '<div class="empty">No records yet.</div>';
-  return `<div class="table"><table>
-    <thead><tr>${headers.map((header) => `<th>${header}</th>`).join('')}</tr></thead>
-    <tbody>${rows.join('')}</tbody>
-  </table></div>`;
+  return pagedList(rows, headers);
 }
 export function pageTitle(title, subtitle) {
   return `<h1>${title}</h1><p class="subtitle">${subtitle}</p>`;

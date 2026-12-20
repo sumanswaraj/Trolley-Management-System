@@ -19,3 +19,7 @@ export async function api(path, body) {
   if (!response.ok) throw new ApiError(response.status, data.error || 'Request failed');
   return data;
 }
+
+export function labelUrl(kind, id) {
+  return '/api/' + kind + '/' + encodeURIComponent(id) + '/label';
+}
