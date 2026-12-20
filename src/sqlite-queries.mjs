@@ -48,7 +48,7 @@ function history(db, kind, { cursor, from, to, trolley, limit, filters = {} }) {
   const select =
     kind === 'audit'
       ? 'SELECT a.*, u.name AS actor_name FROM audit a JOIN users u ON a.actor = u.id'
-      : 'SELECT m.*, u.name AS requester FROM movements m JOIN users u ON m.requested_by = u.id';
+      : 'SELECT m.*, u.name AS requester, r.name AS receiver FROM movements m JOIN users u ON m.requested_by = u.id LEFT JOIN users r ON m.received_by = r.id';
   return db.all(
     `${select}${conditions.length ? ' WHERE ' + conditions.join(' AND ') : ''}
         ORDER BY ${alias}.id DESC LIMIT ?`,
@@ -251,12 +251,7 @@ export function sqliteQueries(db) {
         ...args,
       ),
     holds: (...args) => db.all("SELECT * FROM movements WHERE judgement='Hold'", ...args),
-    recentMovements: (...args) =>
-      db.all(
-        `SELECT m.*, u.name AS requester FROM movements m
-          JOIN users u ON m.requested_by = u.id ORDER BY m.id DESC LIMIT 50`,
-        ...args,
-      ),
+    recentMovements: () => history(db, 'movements', { limit: 49 }),
     recentAudit: (...args) =>
       db.all(
         `SELECT a.*, u.name AS actor_name FROM audit a

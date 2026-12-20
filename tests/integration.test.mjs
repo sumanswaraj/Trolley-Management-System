@@ -298,3 +298,44 @@ test('location labels require sign-in and do not change asset positions', async 
   await f.request('movements/' + body.id + '/receive', {}, operator);
   assert.deepEqual(Object.fromEntries(await counts()), { LINE: 1, STORE: 0, OUT: 0 });
 });
+
+test('station checks guard departure, receipt, pending approval and retries', async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const { operator } = await prepare(f);
+  const scan = (station) => f.request('scan?code=TR-001&station=' + station, undefined, operator);
+  assert.equal((await scan('LINE')).status, 409);
+  assert.equal((await scan('STORE')).body.action, 'depart');
+  assert.equal((await f.request('movements', movement({ station: 'LINE' }), operator)).status, 409);
+  assert.equal(
+    (await f.request('movements', movement({ station: 'STORE', completed: true }), operator))
+      .status,
+    400,
+  );
+  const sent = await f.request('movements', movement({ station: 'STORE' }), operator);
+  assert.equal(sent.status, 201);
+  assert.equal((await scan('STORE')).status, 409);
+  assert.equal((await scan('LINE')).body.action, 'receive');
+  const receive = (station, scannedTrolley) =>
+    f.request('movements/' + sent.body.id + '/receive', { station, scannedTrolley }, operator);
+  assert.equal((await receive('STORE', 'TR-001')).status, 409);
+  assert.equal((await receive('LINE', 'Other')).status, 409);
+  assert.equal((await receive('LINE', 'TR-001')).status, 200);
+  assert.equal((await receive('LINE', 'TR-001')).status, 409);
+  const log = (await f.request('audit', undefined, f.admin)).body.items;
+  for (const [action, station] of [
+    ['Movement requested', 'STORE'],
+    ['Receipt judgement', 'LINE'],
+  ]) {
+    const event = log.find((e) => e.action === action);
+    assert.equal(JSON.parse(event.detail).station, station);
+  }
+  const current = await f.repository.trolley('TR-001');
+  const pending = await f.request(
+    'movements',
+    movement({ key: 'to-out', version: current.version, destination: 'OUT', station: 'LINE' }),
+    operator,
+  );
+  assert.equal(pending.body.state, 'Pending');
+  assert.equal((await scan('OUT')).status, 409);
+});

@@ -357,6 +357,7 @@ export async function reportData(db, plant, query) {
       'Spare',
       'Remarks',
       'Revision of',
+      'Receiver',
     ],
     list.map((m) => [
       m.id,
@@ -382,6 +383,7 @@ export async function reportData(db, plant, query) {
       m.spare,
       m.remarks,
       m.revision_of,
+      m.receiver,
     ]),
   );
 }

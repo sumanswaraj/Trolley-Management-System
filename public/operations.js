@@ -452,11 +452,16 @@ export function pmReport(s) {
   )}</section>`;
 }
 export function inbound(s) {
-  const holds = s.holds || [];
+  const station = s.filters?.station;
+  const holds = station ? [] : s.holds || [];
   const arrivals = [
     ...holds,
     ...(s.activeMovements || s.movements).filter((m) => m.state === 'In Transit'),
-  ];
+  ].filter(
+    (m) =>
+      !station ||
+      (m.id === s.filters.receiptId && m.trolley === s.selected && m.destination === station),
+  );
   const { items, controls } = paginate(
     s,
     arrivals.sort((a, b) => Number(b.trolley === s.selected) - Number(a.trolley === s.selected)),
@@ -476,7 +481,7 @@ export function inbound(s) {
             t.type === s.trolleys.find((a) => a.id === m.trolley)?.type,
         );
         return `<section class="card"><div class="row"><h3>${e(m.trolley)}</h3>${badge(held ? 'Hold' : m.expected < Date.now() ? 'Overdue' : m.state)}</div>
-    <p>${route(s, m)} · ${formatTime(m.expected)}</p><p>${e(m.product || 'Empty')} · ${e(m.batch)} · Qty ${m.qty}</p>
+    <small>Movement #${e(m.id)} · Requested by ${e(m.requester)}</small><p>${route(s, m)} · ${formatTime(m.expected)}</p><p>${e(m.product || 'Empty')} · ${e(m.batch)} · Qty ${m.qty}</p>
     ${held ? `<p>${e(m.receipt_note)}</p>` : '<small>Check the destination, asset condition, part, batch, quantity and quality.</small>'}
     ${
       held && !['Admin', 'Quality User'].includes(s.user.role)
@@ -484,6 +489,9 @@ export function inbound(s) {
         : form(
             'receipt-' + m.id,
             action(held ? 'resolve' : 'receive') +
+              (station
+                ? `<input type="hidden" name="station" value="${e(station)}"><input type="hidden" name="scannedTrolley" value="${e(m.trolley)}">`
+                : '') +
               (held
                 ? `<p>Counted: ${m.counted}</p>`
                 : inputField(

@@ -93,6 +93,16 @@ try {
       assert.ok(await p.locator('#label-dialog img').evaluate((img) => img.naturalWidth > 0));
       await p.click('#close-label');
     }
+    await p.click('nav [data-page=station]');
+    for (const code of ['LOC:STORE', 'TR-001']) {
+      await p.fill('#lookup [name=code]', code);
+      await p.click('#lookup button[type=submit]');
+      if (code === 'LOC:STORE') await p.waitForSelector('.station-header');
+    }
+    await p.waitForSelector('h1:text("Confirm departure")');
+    assert.equal(await p.inputValue('#move [name=trolley]'), 'TR-001');
+    assert.equal(await p.inputValue('#move [name=station]'), 'STORE');
+    await p.click('#cancel-station-asset');
     await p.click('nav [data-page=scan]');
     await p.fill('#lookup [name=code]', 'TAG-1');
     await p.click('#lookup button[type=submit]');

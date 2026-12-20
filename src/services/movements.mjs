@@ -7,8 +7,35 @@ import { requireRole, MANAGER_ROLES } from '../security.mjs';
 /** All state transitions happen in a transaction, with optimistic version checks. */
 export function movementService(repository, policies) {
   return {
+    async atStation(user, stationId, id) {
+      const station = requiredText(stationId, 'station', 40);
+      const trolley = await repository.activeTrolley(id);
+      if (!trolley) fail(409, 'This asset is inactive. Complete commissioning first.');
+      const open = await repository.openMovement(id);
+      if (open) {
+        const move = await repository.movement(open.id);
+        if (move.state === 'Pending') fail(409, 'Movement awaiting approval');
+        if (station !== move.destination)
+          fail(409, 'Expected at ' + move.destination + '. Check the station label.');
+        await policies.requireLocation(user, station, 'receive');
+        return { id, action: 'receive', movement: move.id };
+      }
+      if (station !== trolley.location)
+        fail(
+          409,
+          'Last confirmed at ' +
+            trolley.location +
+            '. Check the station or record departure there first.',
+        );
+      await policies.requireLocation(user, station, 'depart');
+      await requireReady(repository, id);
+      return { id, action: 'depart' };
+    },
     async request(user, input, preview = false) {
       const trolley = requiredText(input.trolley, 'trolley');
+      const station =
+        input.station === undefined ? null : requiredText(input.station, 'station', 40);
+      if (station && input.completed) fail(400, 'Scan at the destination to confirm receipt');
       const destination = requiredText(input.destination, 'destination');
       const key = preview ? null : requiredText(input.key, 'request key', 100);
       const quantity = finiteNumber(input.qty, 'quantity');
@@ -51,6 +78,7 @@ export function movementService(repository, policies) {
         batch,
         exceptionReason,
         user: user.id,
+        ...(station ? { station } : {}),
         ...(return_due || revision_of || remarks || input.movement_type || input.completed
           ? { return_due, revision_of, remarks, movement_type, completed: input.completed === true }
           : {}),
@@ -68,6 +96,8 @@ export function movementService(repository, policies) {
         const current = await repository.activeTrolley(trolley);
         const location = await repository.location(destination);
         if (!current || !location) fail(400, 'Unknown trolley or destination');
+        if (station && station !== current.location)
+          fail(409, 'Scanned station does not match the trolley source');
         if (current.disposition === 'Maintenance') fail(409, 'Asset is under maintenance');
         const externalSource = (await repository.location(current.location)).external;
         if (expected > 8640000000000000 || return_due > 8640000000000000)
@@ -143,7 +173,13 @@ export function movementService(repository, policies) {
         if (status === 'In Transit') {
           await repository.depart(product, batch, quantity, trolley);
         }
-        await repository.audit(user, 'Movement requested', trolley, { destination, status });
+        await repository.audit(user, 'Movement requested', trolley, {
+          movement: inserted.lastInsertRowid,
+          source: current.location,
+          destination,
+          status,
+          station,
+        });
         if (input.completed === true)
           return transition(user, inserted.lastInsertRowid, 'receive', {});
         return await repository.movement(inserted.lastInsertRowid);
@@ -159,6 +195,13 @@ export function movementService(repository, policies) {
     if (action === 'receive' || action === 'resolve') {
       await policies.requireLocation(user, movement.destination, 'receive');
       const resolving = action === 'resolve';
+      const station =
+        input.station === undefined ? null : requiredText(input.station, 'station', 40);
+      if (
+        station &&
+        (station !== movement.destination || input.scannedTrolley !== movement.trolley)
+      )
+        fail(409, 'Scanned station or trolley does not match this arrival');
       if (resolving) {
         requireRole(user, ['Admin', 'Quality User']);
         if (movement.judgement !== 'Hold') fail(409, 'This receipt is not on hold');
@@ -278,6 +321,7 @@ export function movementService(repository, policies) {
         trolley.id,
         {
           movement: id,
+          station,
           verdict,
           note,
           spare,

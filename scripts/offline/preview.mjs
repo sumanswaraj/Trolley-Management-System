@@ -78,6 +78,16 @@ export async function api(path,body){
     const tag=adjusted.readers.tags.find(t=>t.tag.toLowerCase()===code);
     const asset=adjusted.state.trolleys.find(t=>t.id.toLowerCase()===code||t.id===tag?.trolley);
     if(!asset)throw new Error('Unknown ID or tag');
+    const station=query.get('station');
+    if(station){
+      const move=adjusted.state.activeMovements.find(m=>m.trolley===asset.id);
+      if(move?.state==='Pending')throw new Error('Movement awaiting approval');
+      if(move && station!==move.destination)throw new Error('Expected at '+move.destination+'. Check the station label.');
+      if(move)return {id:asset.id,action:'receive',movement:move.id};
+      if(asset.location!==station)throw new Error('Last confirmed at '+asset.location+'. Check the station label.');
+      if(!asset.active || adjusted.state.jobs.some(j=>j.trolley===asset.id && !['Closed','Scheduled'].includes(j.stage)))throw new Error('Asset unavailable for departure.');
+      return {id:asset.id,action:'depart'};
+    }
     return {id:asset.id};
   }
   if(key==='reports/data')return structuredClone(adjusted.reports[query.get('kind')]);

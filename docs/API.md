@@ -66,3 +66,9 @@ Plant Managers share Supervisor permissions. The existing reader and user admini
 | /api/reports/data           | GET    | Supply kind and optional format (csv, xlsx or pdf). Omit format for JSON. Kinds include daily, history, exceptions, locations, products, utilization, returns, outside, overdue, pm and analytics.                                                                                    |
 
 History and movement downloads accept q, trolley, from, to, location, product, operator, state, movement_type and movementType (destination group). Audit accepts q, trolley (entity), operator, action, from and to. Report timestamps are UTC. The movement request accepts optional returnDue for a future external return, movement_type, remarks, revision and completed. Immediate receipt applies only to policy-compliant routes with both location permissions.
+
+## Station scans
+
+Read the location QR through `GET /api/scan?code=LOC%3A...`. For the next asset, send its QR or tag with `GET /api/scan?code=...&station=...`, using the registered location ID as station. The server returns the asset ID and action (depart or receive), plus the movement ID for a receipt. Lookup does not write a movement.
+
+Include `station` in the departure request. A station departure cannot also confirm arrival. For a receipt, send both `station` and `scannedTrolley` (the resolved asset ID) alongside the judgement to the returned movement's receive endpoint. The server rechecks the station, version, state and permissions when saving. Existing manual requests can omit the station fields. Movement history includes the receiver's name when available.

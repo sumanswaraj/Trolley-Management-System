@@ -282,6 +282,7 @@ function mongoRepository(client, db, collection) {
       ...joinName(audit ? 'actor' : 'requested_by', audit ? 'actor_name' : 'requester'),
       ...extra,
       ...(extra.length ? [{ $limit: limit + 1 }] : []),
+      ...(audit ? [] : joinName('received_by', 'receiver')),
     ]);
   };
   return {

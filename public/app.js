@@ -191,6 +191,10 @@ function render() {
   const previousTitle = application.querySelector('.content h1')?.textContent;
   const refreshFocused = document.activeElement?.id === 'refresh';
   stopCamera();
+  if (currentPage === 'movement' && departureDraft?.fields.station) {
+    filters.station = departureDraft.fields.station;
+    selected = departureDraft.trolley;
+  }
   state.selected = selected;
   state.readerSecret = readerSecret;
   const scroll = document.getElementById('navigation')?.scrollTop || 0;
@@ -235,6 +239,8 @@ function render() {
       window.scrollTo(0, 0);
     }
   } else if (refreshFocused) document.getElementById('refresh')?.focus({ preventScroll: true });
+  if (currentPage === 'station')
+    document.querySelector('#lookup [name=code]').focus({ preventScroll: true });
   const nav = application.querySelector('nav [aria-current]');
   if (nav && innerWidth <= 850) nav.parentElement.scrollLeft = nav.offsetLeft - 12;
 }
@@ -320,10 +326,45 @@ async function submitMovement(form, input) {
   saveDraft(form);
   const saved = await api('movements', { ...payload, key: form.dataset.requestKey });
   departureDraft = null;
+  if (input.station) {
+    continueStation(input.station, {
+      id: trolley.id,
+      movement: saved.id,
+      status: saved.state === 'Pending' ? 'Awaiting approval' : 'Departed',
+      route: saved.source + ' → ' + saved.destination,
+    });
+    return;
+  }
   resetPages();
   selected = trolley.id;
   currentPage =
     saved.state === 'Pending' ? 'approvals' : saved.state === 'Received' ? 'scan' : 'inbound';
+}
+
+function continueStation(station, last) {
+  resetPages();
+  selected = '';
+  currentPage = 'station';
+  filters = { station, last };
+}
+
+async function stationScan(code) {
+  const station = filters.station;
+  const query = new URLSearchParams({ code });
+  if (station) query.set('station', station);
+  const match = await api('scan?' + query);
+  if (match.kind === 'location') {
+    if (station && station !== match.id)
+      throw new Error('Choose Change station before scanning a different location.');
+    continueStation(match.id);
+  } else {
+    if (!station) throw new Error('Scan the location QR before the trolley.');
+    if (match.action === 'depart' && !discardDraft()) return;
+    selected = match.id;
+    filters = { station, receiptId: match.movement };
+    currentPage = match.action === 'receive' ? 'inbound' : 'movement';
+  }
+  await refresh();
 }
 
 async function photoData(file) {
@@ -432,6 +473,10 @@ application.addEventListener('submit', async (event) => {
       );
       return;
     }
+    if (formId === 'lookup' && currentPage === 'station') {
+      await stationScan(input.code.trim());
+      return;
+    }
     if (formId === 'lookup') {
       const match = await api('scan?code=' + encodeURIComponent(input.code.trim()));
       if (match.kind === 'location') {
@@ -463,6 +508,15 @@ application.addEventListener('submit', async (event) => {
       if (input.counted !== undefined) input.counted = Number(input.counted);
       if (input.expected) input.expected = new Date(input.expected).getTime();
       await api('movements/' + formId.slice(8) + '/' + input.action, input);
+      if (input.station) {
+        const move = state.activeMovements.find((m) => String(m.id) === formId.slice(8));
+        continueStation(input.station, {
+          id: move.trolley,
+          movement: move.id,
+          status: 'Receipt · ' + input.judgement,
+          route: move.source + ' → ' + move.destination,
+        });
+      }
     } else if (formId === 'move') await submitMovement(form, input);
     else if (formId.startsWith('policy-')) {
       const kind = formId.replace('policy-', '');
@@ -500,7 +554,10 @@ application.addEventListener('submit', async (event) => {
     await refresh();
   } catch (error) {
     if (error.status === 401 && formId !== 'login') showLogin();
-    else errorLabel.textContent = error.message;
+    else {
+      errorLabel.textContent = error.message;
+      if (formId === 'lookup') form.elements.code.select();
+    }
   } finally {
     setPending(false);
     submit.disabled = false;
@@ -757,7 +814,7 @@ async function startCamera() {
   scanner = new QrScanner(
     video,
     (value) => {
-      if (currentPage === 'scan') {
+      if (currentPage === 'scan' || currentPage === 'station') {
         const form = document.getElementById('lookup');
         form.elements.code.value = value;
         form.requestSubmit();
@@ -798,7 +855,12 @@ async function startCamera() {
       document.getElementById('stop-camera').hidden = true;
     },
   );
-  status.textContent = 'Allow camera access, then point at a trolley or location QR label.';
+  status.textContent =
+    currentPage === 'station'
+      ? filters.station
+        ? 'Scan the trolley or bin label.'
+        : 'Scan the location label.'
+      : 'Allow camera access, then point at a trolley or location QR label.';
   document.getElementById('stop-camera').hidden = false;
   try {
     await scanner.start();
@@ -818,6 +880,14 @@ application.addEventListener('click', async (event) => {
       const expand = button.getAttribute('aria-expanded') === 'false';
       button.setAttribute('aria-expanded', String(expand));
       button.textContent = expand ? 'Show less' : 'Show more';
+    } else if (
+      button.id === 'change-station' ||
+      button.id === 'cancel-station-asset' ||
+      (button.id === 'discard-draft' && filters.station)
+    ) {
+      if (currentPage === 'movement' && !discardDraft()) return;
+      continueStation(button.id === 'change-station' ? '' : filters.station);
+      render();
     } else if (button.id === 'discard-draft') {
       if (!discardDraft()) return;
       selected = '';

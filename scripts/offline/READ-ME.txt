@@ -10,6 +10,11 @@ Open the address printed in the terminal. Sign in as admin using the temporary
 password printed there. The same password works with operator, supervisor
 and quality. The address and password change each time the app starts.
 
+Station scan example
+Open Station scan. Enter LOC:STORE, then TR-001. Choose LINE, enter a future
+arrival time and record the move. Choose Change station, enter LOC:LINE and
+scan TR-001 again. Confirm arrival and look up the number in Movement history.
+
 Try these workflows
 1. Check Overview and Kanban board. Search TR-001 or scan TAG-1 by entering
    it under Scan QR / tag. Choose Record departure, destination LINE,

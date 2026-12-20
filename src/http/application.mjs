@@ -240,7 +240,13 @@ export async function createApp({
         }
         if (pathname === '/api/scan' && request.method === 'GET') {
           const code = url.searchParams.get('code') || '';
-          return reply(200, await labels.scan(code));
+          const match = await labels.scan(code);
+          if (url.searchParams.has('station') && match.kind !== 'location')
+            return reply(
+              200,
+              await movements.atStation(user, url.searchParams.get('station'), match.id),
+            );
+          return reply(200, match);
         }
         if (pathname === '/api/reports/pm' && request.method === 'GET')
           return reply(200, await plant.report(url.searchParams));

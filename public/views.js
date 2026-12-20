@@ -114,35 +114,73 @@ function movementTable(state, movements, mode = 'history') {
         <button class="btn danger" data-action="reject" data-id="${movement.id}">Reject</button><button class="btn" data-action="correct" data-id="${movement.id}">Request correction</button>`;
       }
       return `<tr>
-      <td><b>${escape(movement.trolley)}</b><div class="hint">${escape(productName(state, movement.product))} · ${movement.qty}</div></td>
+      <td><b>${escape(movement.trolley)}</b><small>Movement #${escape(movement.id)}</small><div class="hint">${escape(productName(state, movement.product))} · ${movement.qty}</div></td>
       <td>${escape(locationName(state, movement.source))} → ${escape(locationName(state, movement.destination))}</td>
       <td>${badge(movement.correction ? 'Correction' : movement.judgement || movement.state)}<small>${escape(movement.movement_type)} ${escape(movement.remarks)} ${escape(movement.decision_reason)}</small>${movement.revision_of ? '<small>Revision of #' + movement.revision_of + '</small>' : ''}${movement.correction && movement.requested_by === state.user.id ? `<button class="link" data-revise="${movement.id}">Revise request</button>` : ''}<small>${escape(movement.receipt_issue)} ${escape(movement.receipt_note)}</small>${movement.counted != null ? `<small>Counted: ${movement.counted}</small>` : ''}${movement.requires_quality ? '<div class="hint">Quality release required</div>' : ''}<div class="hint">${escape(JSON.parse(movement.policy_flags || '[]').join('; '))}</div>${movement.exception_reason ? `<div class="hint">Exception: ${escape(movement.exception_reason)}</div>` : ''}</td>
       <td>${formatTime(movement.created)}<div class="hint">${escape(movement.requester)}</div></td>
-      <td>${mode === 'history' ? `${formatTime(movement.expected)}<small>${movement.received ? formatTime(movement.received) : ''}</small>` : `<div class="actions">${actions}</div>`}</td>
+      <td>${mode === 'history' ? `${formatTime(movement.expected)}<small>${movement.received ? formatTime(movement.received) : ''}</small>${movement.receiver ? `<small>Received by ${escape(movement.receiver)}</small>` : ''}` : `<div class="actions">${actions}</div>`}</td>
     </tr>`;
     }),
   );
 }
 
+function stationHeader(state) {
+  const place = state.locations.find((l) => l.id === state.filters?.station);
+  if (!place) return '';
+  return `<div class="callout row station-header"><div><small>Active station</small><b>${escape(place.name)} · ${escape(place.id)}</b></div>
+    <button class="btn" id="change-station">Change station</button></div>`;
+}
+
+function stationView(state) {
+  const active = state.filters?.station;
+  const last = state.filters?.last;
+  return (
+    pageTitle(
+      'Station scan',
+      'Scan the location first, then each trolley or bin at that station.',
+    ) +
+    stationHeader(state) +
+    `<div class="grid"><section class="card">
+    <h3>${active ? '2 · Scan trolley or bin' : '1 · Scan station QR'}</h3>
+    ${camera}
+    ${form('lookup', inputField(active ? 'Trolley ID or tag' : 'Location QR code', 'code', 'text', `autocomplete="off" placeholder="${active ? 'Scan asset label' : 'LOC:…'}"`), active ? 'Check trolley' : 'Set station')}
+    </section>
+    <section class="card">
+      ${last ? `<div class="callout" role="status"><b>${escape(last.id)} · ${escape(last.status)}</b><br>Movement #${escape(last.movement)} · ${escape(last.route)}</div>` : ''}
+      <h3>${active ? 'At this station' : 'How to record a move'}</h3>
+      ${
+        active
+          ? `<p>Ready for the next trolley. Check the station above before scanning.</p>
+      <p>${state.trolleys.filter((t) => t.location === active && t.move?.state !== 'In Transit').length} on site · ${state.trolleys.filter((t) => t.move?.state === 'In Transit' && t.move.destination === active).length} arriving</p>
+      ${locationLink(state, active)}`
+          : '<p>At departure, scan the station and trolley. Choose the next station and confirm the load.</p><p>At arrival, scan the receiving station and the same trolley. Check the quantity and confirm receipt.</p><button class="link" data-page="locations">Find station QR labels</button>'
+      }
+    </section></div>`
+  );
+}
+
 function movementView(state) {
+  const station = state.filters?.station;
   return `<div class="grid">
       <section class="card"><div class="row"><h3>Record departure</h3><button type="button" class="link" id="discard-draft" hidden>Discard draft</button></div>
         <div class="callout" id="draft-conflict" role="alert" hidden><p></p><button type="button" class="btn" id="review-draft">I’ve reviewed the changes</button></div>
-        ${camera}
+        ${station ? '' : camera}
         ${form(
           'move',
-          inputField(
-            'Scan / trolley ID',
-            'trolley',
-            'text',
-            'list="trolley-list" autocomplete="off"',
-          ) +
+          (station ? `<input type="hidden" name="station" value="${escape(station)}">` : '') +
+            inputField(
+              'Scan / trolley ID',
+              'trolley',
+              'text',
+              station ? 'readonly' : 'list="trolley-list" autocomplete="off"',
+            ) +
             `<datalist id="trolley-list">${state.trolleys.map((trolley) => `<option value="${escape(trolley.id)}"></option>`).join('')}</datalist>` +
             '<div id="load-info" hidden></div>' +
             selectField(
               'Destination',
               'destination',
-              '<option value="">Choose destination</option>' + optionsFor(state.locations),
+              '<option value="">Choose destination</option>' +
+                optionsFor(state.locations.filter((l) => l.id !== station)),
             ) +
             `<label>Product<select name="product" aria-label="Product"><option value="">Empty trolley</option>${optionsFor(state.products)}</select></label>` +
             inputField('Batch', 'batch', 'text', 'value="EMPTY"') +
@@ -155,7 +193,10 @@ function movementView(state) {
             inputField('Expected arrival / return', 'expected', 'datetime-local') +
             '<label id="return-time" hidden>Expected return to plant (optional)<input type="datetime-local" name="returnDue"></label>' +
             selectField('Movement type', 'movement_type', choices(kinds)) +
-            '<label>Remarks<input name="remarks" maxlength="500"></label><label class="check"><input name="completed" type="checkbox">Already received at destination</label>' +
+            '<label>Remarks<input name="remarks" maxlength="500"></label>' +
+            (station
+              ? ''
+              : '<label class="check"><input name="completed" type="checkbox">Already received at destination</label>') +
             '<div id="rule-preview" role="status" hidden></div><label>Exception reason (only if policy mismatch)<input name="exceptionReason" maxlength="500" placeholder="Explain why an override is needed"></label>',
           'Record movement',
         )}
@@ -336,10 +377,22 @@ function pageContent(state, page) {
         fleetFilters(state) +
         `<section class="card" id="fleet">${fleetTable(state)}</section>`
       );
+    case 'station':
+      return stationView(state);
     case 'movement':
     case 'inbound':
+      if (state.filters?.station)
+        return (
+          pageTitle(
+            page === 'movement' ? 'Confirm departure' : 'Confirm receipt',
+            'Check the station and trolley before saving.',
+          ) +
+          stationHeader(state) +
+          '<button class="link" id="cancel-station-asset">← Scan another trolley</button>' +
+          (page === 'movement' ? movementView(state) : inbound(state))
+        );
       return (
-        pageTitle('Move or scan a trolley', '') +
+        '<div class="heading"><h1>Move or scan a trolley</h1><button class="btn primary" data-page="station">Scan station first</button></div><p class="subtitle">Use a station QR label for repeated departures and receipts.</p>' +
         `<div class="tabs"><button data-page="movement" aria-pressed="${page === 'movement'}">Outbound · Departure</button><button data-page="inbound" aria-pressed="${page === 'inbound'}">Inbound · Receipt (${openMovements(state).filter((m) => m.state === 'In Transit').length + (state.holds || []).length})</button></div>` +
         (page === 'movement' ? movementView(state) : inbound(state))
       );
@@ -423,6 +476,7 @@ export function workspaceView(state, page) {
     [
       'Operate',
       [
+        ['station', 'Station scan', 'movement'],
         ['scan', 'Scan QR / tag', 'readers'],
         ['movement', 'Move / scan'],
         ['approvals', 'Approvals', 'approvals', pending],
@@ -470,7 +524,8 @@ export function workspaceView(state, page) {
         items.length
           ? `<h4>${title}</h4>${items
               .map(([id, name, symbol, n]) => {
-                const current = (page === 'inbound' ? 'movement' : page) === id;
+                const current =
+                  (s.filters?.station ? 'station' : page === 'inbound' ? 'movement' : page) === id;
                 return `<button data-page="${id}" aria-label="${name}" ${current ? 'aria-current="page"' : ''}>${icon(symbol || id)}${name}${n ? `<b>${n}</b>` : ''}</button>`;
               })
               .join('')}`

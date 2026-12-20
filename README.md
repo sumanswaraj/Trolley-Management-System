@@ -24,6 +24,10 @@ Choose **Load columns**, check the mapping, then select **Preview import**. Exis
 
 Use **Locations → Add location** for each physical station or bay. Select a location to see the assets there, arriving and departed. The initial location comes from asset registration. Receipt confirms a new location. **QR label** on Trolley fleet and Locations opens a printable label and an SVG download. Scan a location using **Scan QR / tag**, or use the camera on **Move / scan** to set the destination. A location code starts with `LOC:`. Scanning alone never changes inventory.
 
+### Record a handover
+
+Open **Station scan** at the source. Scan the location label once, then the trolley label. Select the next location and confirm departure. At the destination, scan its location label and the same trolley, then confirm receipt. The app matches both actions to one movement number. The station stays selected for the next trolley until you switch stations or leave the workflow. This works with any locations in Plant setup. The existing manual flow is still available.
+
 ## Movements and reports
 
 - Each Kanban column opens and closes from its heading. Each column shows up to four compact cards. **Show more** reveals full details and any remaining assets within that column. **Show less** returns to the compact view. On Overview, hover, click or tap a fleet slice or movement day to inspect counts. The legend also works with a keyboard.

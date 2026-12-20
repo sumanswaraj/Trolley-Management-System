@@ -668,3 +668,58 @@ test('each setup list pages separately without clearing form fields', async ({ p
   await expect(first.locator('tbody tr:visible')).toHaveCount(10);
   await expect(page.getByLabel('Location ID', { exact: true })).toHaveValue('ASM-01');
 });
+
+test('scan a configured station first, record departure and receive at the matching station', async ({
+  page,
+}) => {
+  const destination = 'Dock-42';
+  expect(
+    (
+      await application.request(
+        'locations',
+        { id: destination, name: 'North dock' },
+        application.admin,
+      )
+    ).status,
+  ).toBe(201);
+  await signIn(page, 'operator');
+  await navigate(page, 'Station scan', 'Station scan');
+  async function scan(value) {
+    await page.locator('#lookup [name=code]').fill(value);
+    await page.locator('#lookup [name=code]').press('Enter');
+  }
+  await scan('TR-001');
+  await expect(page.locator('#lookup .error')).toContainText('location QR before');
+  await scan('LOC:STORE');
+  await expect(page.locator('.station-header')).toContainText('Store');
+  await scan('TR-001');
+  await expect(page.locator('h1')).toHaveText('Confirm departure');
+  await expect(page.locator('#move [name=trolley]')).toHaveAttribute('readonly', '');
+  await expect(page.locator('#move [name=completed]')).toHaveCount(0);
+  await page.locator('#move [name=destination]').selectOption(destination);
+  await page.locator('#move [name=expected]').fill('2039-01-01T11:00');
+  await page.locator('#refresh').click();
+  await expect(page.locator('#move [name=destination]')).toHaveValue(destination);
+  await page.locator('#move button[type=submit]').click();
+  await expect(page.locator('.content')).toContainText('TR-001 · Departed');
+  await expect(page.locator('.station-header')).toContainText('Store');
+  await scan('TR-001');
+  await expect(page.locator('#lookup .error')).toContainText('Expected at Dock-42');
+  await page.locator('#change-station').click();
+  await scan('LOC:' + destination);
+  await expect(page.locator('.station-header')).toContainText('North dock');
+  await scan('TR-001');
+  await expect(page.locator('h1')).toHaveText('Confirm receipt');
+  await expect(page.locator('form[id^="receipt-"]')).toHaveCount(1);
+  await page.getByText('Confirm arrival', { exact: true }).click();
+  await expect(page.locator('.content')).toContainText('TR-001 · Receipt');
+  await expect(page.locator('.station-header')).toContainText('North dock');
+  expect((await application.repository.trolley('TR-001')).location).toBe(destination);
+  expect((await application.repository.recentMovements()).length).toBe(1);
+  const [record] = await application.repository.recentMovements();
+  await expect(page.locator('.content')).toContainText('Movement #' + record.id);
+  await navigate(page, 'Movement history', 'Movement history');
+  await expect(page.locator('.content')).toContainText('Movement #' + record.id);
+  expect(record.receiver).toBe('operator');
+  await expect(page.locator('.content')).toContainText('Received by operator');
+});
