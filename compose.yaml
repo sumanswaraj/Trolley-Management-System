@@ -7,6 +7,8 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
       SECURE_COOKIE: 'false'
       DEVICE_ENCRYPTION_KEY: ${DEVICE_ENCRYPTION_KEY:-}
+      MONGODB_URI: ${MONGODB_URI:-}
+      MONGODB_DB: ${MONGODB_DB:-}
     volumes:
       - trolley-data:/app/data
     restart: unless-stopped

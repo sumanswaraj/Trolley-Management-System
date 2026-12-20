@@ -18,3 +18,56 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
       - run: docker build -t smart-trolley:ci .
+  mongo:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      TEST_MONGODB_URI: mongodb://127.0.0.1:27030/trolley_test?directConnection=true&replicaSet=rs0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - name: Start isolated MongoDB replica set
+        run: |
+          docker run -d --name trolley-mongo --ulimit nofile=16384:16384 -p 127.0.0.1:27030:27017 mongo:8.0 --replSet rs0 --bind_ip_all
+          timeout 60 bash -c 'until docker exec trolley-mongo mongosh --quiet --eval "db.adminCommand({ping:1})"; do sleep 1; done'
+          docker exec trolley-mongo mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"localhost:27017"}]})'
+          timeout 60 bash -c 'until docker exec trolley-mongo mongosh --quiet --eval "quit(db.hello().isWritablePrimary ? 0 : 1)"; do sleep 1; done'
+      - run: npm run test:mongo
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+  offline:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, mongo]
+    runs-on: ubuntu-latest
+    concurrency: offline-downloads
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build:offline
+      - uses: actions/checkout@v4
+        with:
+          ref: offline-downloads
+          path: downloads
+      - name: Update offline downloads
+        working-directory: downloads
+        run: |
+          cp ../dist/offline/{SHA256SUMS,Smart-Trolley-*} .
+          sha256sum -c SHA256SUMS
+          sed -i -E "s@/commit/[0-9a-f]+@/commit/$GITHUB_SHA@" README.md
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add README.md SHA256SUMS Smart-Trolley-*
+          git diff --cached --quiet || git commit -m "Refresh offline downloads for $GITHUB_SHA"
+          git push origin HEAD:offline-downloads

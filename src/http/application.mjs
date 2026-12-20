@@ -4,55 +4,69 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDatabase } from '../database.mjs';
-import { fail } from '../errors.mjs';
+import { fail, AppError } from '../errors.mjs';
 import { sessionCookie } from '../security.mjs';
 import { accountService } from '../services/accounts.mjs';
 import { masterService } from '../services/masters.mjs';
 import { movementService } from '../services/movements.mjs';
 import { labelService } from '../services/labels.mjs';
 import { policyService } from '../services/policies.mjs';
-import { reportService } from '../services/reports.mjs';
+import { exportReport } from '../services/exports.mjs';
+import { followUp, deadlines } from '../services/follow-up.mjs';
+import { MANAGER_ROLES, requireRole } from '../security.mjs';
+import { reportService, reportData } from '../services/reports.mjs';
 import { readerService } from '../services/readers.mjs';
+import { operations } from '../services/operations.mjs';
 import { readJson } from './body.mjs';
 
 const projectRoot = fileURLToPath(new URL('../../', import.meta.url));
 const STATIC_FILES = {
   '/': ['index.html', 'text/html'],
   '/app.js': ['app.js', 'text/javascript'],
+  '/master-import.js': ['master-import.js', 'text/javascript'],
+  '/insights.js': ['insights.js', 'text/javascript'],
   '/api.js': ['api.js', 'text/javascript'],
   '/ui.js': ['ui.js', 'text/javascript'],
   '/views.js': ['views.js', 'text/javascript'],
+  '/operations.js': ['operations.js', 'text/javascript'],
   '/scanner.js': ['scanner.js', 'text/javascript'],
   '/policy-views.js': ['policy-views.js', 'text/javascript'],
   '/reader-views.js': ['reader-views.js', 'text/javascript'],
   '/style.css': ['style.css', 'text/css'],
+  '/warehouse.svg': ['warehouse.svg', 'image/svg+xml'],
 };
 
-export function createApp({
+export async function createApp({
+  mongoUri,
+  mongoDatabase,
   dbPath = join(projectRoot, 'data', 'trolley.sqlite'),
   adminPassword = process.env.ADMIN_PASSWORD,
   secureCookie = process.env.SECURE_COOKIE === 'true',
   deviceEncryptionKey = process.env.DEVICE_ENCRYPTION_KEY,
   logger = (record) => console.log(JSON.stringify(record)),
 } = {}) {
-  const repository = openDatabase(dbPath);
+  if (mongoDatabase && !mongoUri) throw new Error('MONGODB_DB requires MONGODB_URI');
+  const repository = mongoUri
+    ? await (await import('../mongo.mjs')).openMongo(mongoUri, mongoDatabase)
+    : openDatabase(dbPath);
   let accounts;
   try {
-    accounts = accountService(repository, adminPassword);
+    accounts = await repository.transaction(() => accountService(repository, adminPassword));
   } catch (error) {
-    repository.close();
+    await repository.close();
     throw error;
   }
-  const masters = masterService(repository);
   const policies = policyService(repository);
+  const masters = masterService(repository, policies);
   const movements = movementService(repository, policies);
+  const plant = operations(repository, policies);
   const reports = reportService(repository);
   const labels = labelService(repository);
   let readers;
   try {
     readers = readerService(repository, deviceEncryptionKey);
   } catch (error) {
-    repository.close();
+    await repository.close();
     throw error;
   }
 
@@ -99,112 +113,208 @@ export function createApp({
         const content = readFileSync(join(projectRoot, 'public', file[0]));
         response.setHeader(
           'Content-Security-Policy',
-          "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+          "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'",
         );
         response.writeHead(200, { 'Content-Type': file[1], 'Cache-Control': 'no-cache' });
         return response.end(content);
       }
       if (!['GET', 'POST'].includes(request.method)) fail(405, 'Method not allowed');
       if (pathname === '/api/health' && request.method === 'GET') {
-        repository.get('SELECT 1 AS healthy');
+        await repository.healthy();
         return send(200, { status: 'ok' });
       }
       // Do not trust forwarded headers. The reverse proxy must preserve Host.
       const expectedOrigin = `${secureCookie ? 'https' : 'http'}://${request.headers.host}`;
       if (
         request.method === 'POST' &&
-        request.headers.origin &&
-        request.headers.origin !== expectedOrigin
+        (request.headers['sec-fetch-site'] === 'cross-site' ||
+          (request.headers.origin !== undefined && request.headers.origin !== expectedOrigin))
       ) {
         fail(403, 'Cross-origin request blocked');
       }
-      const input = request.method === 'POST' ? await readJson(request) : {};
-      if (pathname === '/api/login' && request.method === 'POST') {
-        const result = accounts.login(input, request.socket.remoteAddress);
-        return send(200, result.user, { 'Set-Cookie': sessionCookie(result.token, secureCookie) });
-      }
-      if (pathname === '/api/reader-events' && request.method === 'POST') {
-        return send(201, readers.ingest(request.headers, request.rawBody, input));
-      }
-      const { user, token } = accounts.authenticate(request.headers.cookie);
-      const labelRoute = pathname.match(/^\/api\/trolleys\/([^/]+)\/label$/);
-      if (labelRoute && request.method === 'GET') {
-        let id;
-        try {
-          id = decodeURIComponent(labelRoute[1]);
-        } catch {
-          fail(400, 'Invalid trolley ID');
+      const bulk = pathname === '/api/masters/import' && request.method === 'POST';
+      if (bulk)
+        await repository.request(false, async () => {
+          const { user } = await accounts.authenticate(request.headers.cookie);
+          requireRole(user, MANAGER_ROLES);
+        });
+      const input =
+        request.method === 'POST' ? await readJson(request, bulk ? 1048576 : 32768) : {};
+      const result = await repository.request(request.method === 'POST', async () => {
+        const reply =
+          (...args) =>
+          () =>
+            send(...args);
+        if (pathname === '/api/login' && request.method === 'POST') {
+          const result = await accounts.login(input, request.socket.remoteAddress);
+          return reply(200, result.user, {
+            'Set-Cookie': sessionCookie(result.token, secureCookie),
+          });
         }
-        const svg = await labels.svg(id);
-        response.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
-        response.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' });
-        return response.end(svg);
-      }
-      if (pathname === '/api/me' && request.method === 'GET') return send(200, user);
-      if (pathname === '/api/logout' && request.method === 'POST') {
-        accounts.logout(user, token);
-        return send(200, { ok: true }, { 'Set-Cookie': sessionCookie('', secureCookie, 0) });
-      }
-      if (pathname === '/api/state' && request.method === 'GET')
-        return send(200, masters.state(user));
-      if (pathname === '/api/policies' && request.method === 'GET')
-        return send(200, policies.describe(user));
-      if (pathname === '/api/policies/settings' && request.method === 'POST') {
-        policies.configure(user, input);
-        return send(200, { ok: true });
-      }
-      const policyRoute = pathname.match(/^\/api\/policies\/(categories|routes|scopes)$/);
-      if (policyRoute && request.method === 'POST') {
-        policies.addRule(user, policyRoute[1], input);
-        return send(200, { ok: true });
-      }
-      if (pathname === '/api/history' && request.method === 'GET')
-        return send(200, reports.history(user, 'movements', url.searchParams));
-      if (pathname === '/api/audit' && request.method === 'GET')
-        return send(200, reports.history(user, 'audit', url.searchParams));
-      if (pathname === '/api/reports/summary' && request.method === 'GET')
-        return send(200, reports.summary(user, url.searchParams));
-      if (pathname === '/api/readers' && request.method === 'GET')
-        return send(200, readers.list(user));
-      if (pathname === '/api/readers' && request.method === 'POST')
-        return send(201, readers.create(user, input));
-      if (pathname === '/api/readers/rotate' && request.method === 'POST')
-        return send(200, readers.rotate(user, input));
-      if (pathname === '/api/readers/deactivate' && request.method === 'POST') {
-        readers.deactivate(user, input);
-        return send(200, { ok: true });
-      }
-      if (pathname === '/api/tags' && request.method === 'POST') {
-        readers.assignTag(user, input);
-        return send(200, { ok: true });
-      }
-      if (pathname === '/api/users' && request.method === 'GET')
-        return send(200, accounts.list(user));
-      if (pathname === '/api/users' && request.method === 'POST') {
-        accounts.create(user, input);
-        return send(201, { ok: true });
-      }
-      if (pathname === '/api/users/deactivate' && request.method === 'POST') {
-        accounts.deactivate(user, input);
-        return send(200, { ok: true });
-      }
-      const masterRoute = pathname.match(/^\/api\/(locations|products|trolleys)$/);
-      if (masterRoute && request.method === 'POST') {
-        masters.create(user, masterRoute[1], input);
-        return send(201, { ok: true });
-      }
-      if (pathname === '/api/movements' && request.method === 'POST') {
-        return send(201, movements.request(user, input));
-      }
-      const actionRoute = pathname.match(/^\/api\/movements\/(\d+)\/(approve|reject|receive)$/);
-      if (actionRoute && request.method === 'POST') {
-        return send(200, movements.transition(user, Number(actionRoute[1]), actionRoute[2], input));
-      }
-      fail(404, 'API route not found');
+        if (pathname === '/api/reader-events' && request.method === 'POST') {
+          return reply(201, await readers.ingest(request.headers, request.rawBody, input));
+        }
+        const { user, token } = await accounts.authenticate(request.headers.cookie);
+        if (
+          request.method === 'POST' &&
+          [
+            '/api/inspections',
+            '/api/trolleys/status',
+            '/api/locations/area',
+            '/api/products/details',
+          ].includes(pathname)
+        ) {
+          await masters.update(user, pathname.slice(5), input);
+          return reply(200, { ok: true });
+        }
+        if (bulk) return reply(200, await masters.import(user, input));
+        if (pathname === '/api/masters/edit' && request.method === 'POST') {
+          await masters.edit(user, input);
+          return reply(200, { ok: true });
+        }
+        if (pathname === '/api/asset-photo' && request.method === 'GET')
+          return reply(200, (await repository.assetPhoto(url.searchParams.get('id'))) || {});
+        if (pathname === '/api/follow-up' && request.method === 'POST')
+          return reply(200, (await followUp(repository, user, input)) ?? { ok: true });
+        if (pathname === '/api/deadlines' && request.method === 'GET')
+          return reply(200, await deadlines(repository));
+        if (pathname === '/api/reports/data' && request.method === 'GET') {
+          const report = await reportData(repository, plant, url.searchParams);
+          const format = url.searchParams.get('format');
+          if (!format) return reply(200, report);
+          return async () => {
+            const file = await exportReport(report, format);
+            response.writeHead(200, {
+              'Content-Type': file.type,
+              'Content-Disposition': 'attachment; filename="' + file.filename + '"',
+              'Cache-Control': 'no-store',
+            });
+            response.end(file.buffer);
+          };
+        }
+        const labelRoute = pathname.match(/^\/api\/trolleys\/([^/]+)\/label$/);
+        if (labelRoute && request.method === 'GET') {
+          let id;
+          try {
+            id = decodeURIComponent(labelRoute[1]);
+          } catch {
+            fail(400, 'Invalid trolley ID');
+          }
+          const svg = await labels.svg(id);
+          return () => {
+            response.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+            response.writeHead(200, {
+              'Content-Type': 'image/svg+xml',
+              'Cache-Control': 'no-store',
+            });
+            response.end(svg);
+          };
+        }
+        if (pathname === '/api/me' && request.method === 'GET') return reply(200, user);
+        if (pathname === '/api/logout' && request.method === 'POST') {
+          await accounts.logout(user, token);
+          return reply(200, { ok: true }, { 'Set-Cookie': sessionCookie('', secureCookie, 0) });
+        }
+        if (pathname === '/api/state' && request.method === 'GET')
+          return reply(200, await masters.state(user));
+        const photo = pathname.match(/^\/api\/job-photos\/(\d+)$/);
+        if (photo && request.method === 'GET') {
+          const row = await repository.photo(photo[1]);
+          if (!row) fail(404, 'Photo not found');
+          return () => {
+            response.writeHead(200, {
+              'Content-Type': 'image/jpeg',
+              'Cache-Control': 'no-store',
+              'Content-Security-Policy': "default-src 'none'; sandbox",
+              'Cross-Origin-Resource-Policy': 'same-origin',
+            });
+            response.end(row.photo);
+          };
+        }
+        if (pathname === '/api/operations' && request.method === 'POST') {
+          await plant.save(user, input);
+          return reply(200, { ok: true });
+        }
+        if (pathname === '/api/scan' && request.method === 'GET') {
+          const code = url.searchParams.get('code') || '';
+          const asset = await repository.scan(code, code);
+          if (!asset) fail(404, 'Unknown asset or tag');
+          return reply(200, asset);
+        }
+        if (pathname === '/api/reports/pm' && request.method === 'GET')
+          return reply(200, await plant.report(url.searchParams));
+        if (pathname === '/api/policies' && request.method === 'GET')
+          return reply(200, await policies.describe(user));
+        if (pathname === '/api/policies/settings' && request.method === 'POST') {
+          await policies.configure(user, input);
+          return reply(200, { ok: true });
+        }
+        const policyRoute = pathname.match(/^\/api\/policies\/(categories|routes|scopes)$/);
+        if (policyRoute && request.method === 'POST') {
+          await policies.addRule(user, policyRoute[1], input);
+          return reply(200, { ok: true });
+        }
+        if (pathname === '/api/history' && request.method === 'GET')
+          return reply(200, await reports.history(user, 'movements', url.searchParams));
+        if (pathname === '/api/audit' && request.method === 'GET')
+          return reply(200, await reports.history(user, 'audit', url.searchParams));
+        if (pathname === '/api/reports/summary' && request.method === 'GET')
+          return reply(200, await reports.summary(user, url.searchParams));
+        if (pathname === '/api/readers' && request.method === 'GET')
+          return reply(200, await readers.list(user));
+        if (pathname === '/api/readers' && request.method === 'POST')
+          return reply(201, await readers.create(user, input));
+        if (pathname === '/api/readers/rotate' && request.method === 'POST')
+          return reply(200, await readers.rotate(user, input));
+        if (pathname === '/api/readers/deactivate' && request.method === 'POST') {
+          await readers.deactivate(user, input);
+          return reply(200, { ok: true });
+        }
+        if (pathname === '/api/tags' && request.method === 'POST') {
+          await readers.assignTag(user, input);
+          return reply(200, { ok: true });
+        }
+        if (pathname === '/api/users' && request.method === 'GET')
+          return reply(200, await accounts.list(user));
+        if (pathname === '/api/users' && request.method === 'POST') {
+          await accounts.create(user, input);
+          return reply(201, { ok: true });
+        }
+        if (pathname === '/api/users/deactivate' && request.method === 'POST') {
+          await accounts.deactivate(user, input);
+          return reply(200, { ok: true });
+        }
+        const masterRoute = pathname.match(/^\/api\/(locations|products|trolleys)$/);
+        if (masterRoute && request.method === 'POST') {
+          await masters.create(user, masterRoute[1], input);
+          return reply(201, { ok: true });
+        }
+        if (pathname === '/api/movements/check' && request.method === 'POST')
+          return reply(200, await movements.request(user, input, true));
+        if (pathname === '/api/movements' && request.method === 'POST') {
+          return reply(201, await movements.request(user, input));
+        }
+        const actionRoute = pathname.match(
+          /^\/api\/movements\/(\d+)\/(approve|reject|correct|receive|resolve)$/,
+        );
+        if (actionRoute && request.method === 'POST') {
+          return reply(
+            200,
+            await movements.transition(user, Number(actionRoute[1]), actionRoute[2], input),
+          );
+        }
+        fail(404, 'API route not found');
+      });
+      await result();
     } catch (error) {
-      const conflict = /UNIQUE constraint/.test(error.message);
-      const status = error.status || (conflict ? 409 : 500);
-      if (status === 500) logger({ event: 'server_error', requestId, error: error.message });
+      const conflict = error.code === 11000 || /UNIQUE constraint/.test(error.message);
+      const status = error instanceof AppError ? error.status : conflict ? 409 : 500;
+      if (status === 500)
+        logger({
+          event: 'server_error',
+          requestId,
+          error: mongoUri ? 'Database or service error' : error.message,
+        });
       send(status, {
         error:
           status === 500

@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import QRCode from 'qrcode';
-import { fixture, prepare } from '../tests/helpers.mjs';
+import { fixture, prepare, movement } from '../tests/helpers.mjs';
 
 let application;
 test.beforeEach(async () => {
@@ -8,7 +8,8 @@ test.beforeEach(async () => {
   await prepare(application);
 });
 test.afterEach(async () => {
-  await application.close();
+  await application?.close();
+  application = undefined;
 });
 
 async function signIn(page, username = 'admin') {
@@ -103,7 +104,7 @@ test('camera fallback decodes a real QR image, fills the form and stops the stre
   await expect(page.getByLabel('Scan / trolley ID', { exact: true })).toHaveValue('TR-001');
   await expect(page.locator('#scan-status')).toContainText('Scanned TR-001');
   await expect.poll(() => page.evaluate(() => window.stoppedCameraTracks)).toBeGreaterThan(0);
-  expect(application.repository.get('SELECT COUNT(*) AS n FROM movements').n).toBe(0);
+  expect((await application.repository.recentMovements()).length).toBe(0);
 });
 
 test('camera permission rejection preserves USB and manual workflows', async ({ page }) => {
@@ -127,6 +128,7 @@ test('administrator can configure plant policy and provision a one-time reader c
   await navigate(page, 'Plant rules', 'Plant rules');
   await page.getByLabel('Enforce allowed product routes', { exact: true }).check();
   await page.getByRole('button', { name: 'Save enforcement', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Save enforcement', exact: true })).toBeEnabled();
   await expect(page.getByLabel('Enforce allowed product routes', { exact: true })).toBeChecked();
   await navigate(page, 'Readers & tags', 'Readers & tags');
   await page.getByLabel('Reader ID', { exact: true }).fill('LINE-GATE');
@@ -137,4 +139,136 @@ test('administrator can configure plant policy and provision a one-time reader c
   await page.getByRole('button', { name: 'I have saved it' }).click();
   await expect(page.getByRole('heading', { name: 'Save this credential now' })).toHaveCount(0);
   await expect(page.getByRole('cell', { name: 'Line entrance' })).toBeVisible();
+});
+
+test('register, inspect and find a bin by its RFID tag', async ({ page }) => {
+  await signIn(page);
+  await navigate(page, 'Add trolley / bin', 'Add trolley / bin');
+  await page.getByLabel('Asset kind').selectOption('Bin');
+  await page.getByLabel('Asset ID / QR value').fill('BN-100');
+  await page.getByLabel('Asset type').fill('Storage');
+  await page.locator('[name=capacity]').fill('40');
+  await page.getByLabel('RFID tag (optional)').fill('TAG-BN');
+  await page.getByRole('button', { name: 'Save and inspect' }).click();
+  await expect(page.getByText('Bin body')).toBeVisible();
+  for (const radio of await page.locator('fieldset label:first-of-type').all()) await radio.click();
+  await page.getByRole('button', { name: 'Save inspection' }).click();
+  await expect(page.locator('#criteria')).toBeEmpty();
+  await navigate(page, 'Scan trolley / bin', 'Scan trolley / bin');
+  await page.getByLabel('Asset ID or tag').fill('TAG-BN');
+  await page.getByRole('button', { name: 'Find asset' }).click();
+  await expect(page.getByRole('heading', { name: 'BN-100' })).toBeVisible();
+  await expect(page.getByText('Available', { exact: true })).toBeVisible();
+});
+test('board filters, blocked departures and repair queue use the same records', async ({
+  page,
+}) => {
+  await signIn(page, 'operator');
+  await navigate(page, 'Kanban board', 'Kanban board');
+  await page.getByLabel('Search fleet').fill('not present');
+  await expect(page.getByText('No matching assets')).toBeVisible();
+  await page.getByLabel('Search fleet').fill('TR-001');
+  await page.locator('.ticket').click();
+  await page.getByRole('button', { name: 'Report defect' }).click();
+  await page.getByLabel('What went wrong?').fill('Wheel stuck');
+  await page.getByRole('button', { name: 'Report defect' }).click();
+  await expect(page.getByText('Wheel stuck')).toBeVisible();
+  await navigate(page, 'Move / scan', 'Move or scan a trolley');
+  await page.getByLabel('Scan / trolley ID').fill('TR-001');
+  await expect(page.getByRole('button', { name: 'Record movement' })).toBeDisabled();
+});
+
+test('technician submits photo evidence and reporter verifies work', async ({ page }) => {
+  const png = await QRCode.toBuffer('test image');
+  const photo = { name: 'test.png', mimeType: 'image/png', buffer: png };
+  await signIn(page, 'operator');
+  await navigate(page, 'NG feedback', 'NG feedback');
+  await page.locator('#job select').selectOption('TR-001');
+  await page.getByLabel('What went wrong?').fill('Damaged handle');
+  await page.locator('#job input[type=file]').setInputFiles(photo);
+  await page.getByRole('button', { name: 'Report defect' }).click();
+  await expect(page.getByText('before photo')).toBeVisible();
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.locator('#login')).toBeVisible();
+  await signIn(page, 'supervisor');
+  await navigate(page, 'Maintenance', 'Maintenance');
+  await page.getByRole('button', { name: 'Start work' }).click();
+  await page.getByRole('button', { name: 'Submit repair' }).click();
+  await page.getByLabel('Details').fill('Handle replaced and tested');
+  await page.locator('#work input[type=file]').setInputFiles(photo);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  const link = page.getByText('after photo');
+  await expect(link).toBeVisible();
+  const response = await page.request.get(application.base + (await link.getAttribute('href')));
+  expect(response.headers()['content-type']).toBe('image/jpeg');
+  expect((await response.body()).length).toBeGreaterThan(100);
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.locator('#login')).toBeVisible();
+  await signIn(page, 'operator');
+  await navigate(page, 'NG feedback', 'NG feedback');
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Accept', exact: true }).click();
+  await expect(page.getByText('Closed', { exact: true })).toBeVisible();
+});
+
+test('sidebar stays pinned, history changes ten rows at a time and reports download', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 620 });
+  for (let i = 0; i < 12; i++) {
+    const response = await application.request(
+      'movements',
+      movement({
+        destination: i % 2 ? 'STORE' : 'LINE',
+        key: 'page-' + i,
+        version: 1 + i * 2,
+        completed: true,
+      }),
+      application.admin,
+    );
+    expect(response.status).toBe(201);
+  }
+  await signIn(page);
+  const top = await page.locator('aside .brand').boundingBox();
+  await page.locator('#navigation').evaluate((n) => {
+    n.scrollTop = n.scrollHeight;
+  });
+  expect((await page.locator('aside .brand').boundingBox()).y).toBe(top.y);
+  await navigate(page, 'Movement history', 'Movement history');
+  await expect(page.locator('tbody tr')).toHaveCount(10);
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.locator('tbody tr')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Previous', exact: true }).click();
+  await expect(page.locator('tbody tr')).toHaveCount(10);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  const stream = await (await download).createReadStream();
+  let csv = '';
+  for await (const chunk of stream) csv += chunk;
+  expect(csv.split('\r\n')).toHaveLength(13);
+  await navigate(page, 'Reports', 'Operational reports');
+  await page.selectOption('#report-kind', 'history');
+  await expect(
+    page.locator('.card').filter({ hasText: 'Movement history · 12' }).locator('tbody tr'),
+  ).toHaveCount(10);
+  const excel = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Excel', exact: true }).first().click();
+  expect((await excel).suggestedFilename()).toBe('movement-history.xlsx');
+});
+test('upload CSV through review and apply, without writing on preview', async ({ page }) => {
+  await signIn(page);
+  await navigate(page, 'Bulk upload', 'Bulk upload');
+  await page.locator('#import-file [name=kind]').selectOption('trolleys');
+  await page.setInputFiles('[name=csv]', {
+    name: 'assets.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('id,type,capacity,location,kind\r\nBIN-7,Bin,30,Store,Bin'),
+  });
+  await page.getByText('Load columns', { exact: true }).click();
+  await page.getByText('Preview import', { exact: true }).click();
+  await expect(page.locator('#import-review')).toContainText('1 new');
+  expect(await application.repository.trolley('BIN-7')).toBeFalsy();
+  await page.getByText('Apply import', { exact: true }).click();
+  await expect(page.locator('#import-review')).toContainText('Import applied');
+  expect((await application.repository.trolley('BIN-7')).kind).toBe('Bin');
 });

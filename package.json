@@ -15,12 +15,17 @@
     "test:load": "node scripts/load-smoke.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test:hosted": "node --test deploy/hosted-demo/tests/hosted-api.test.mjs"
+    "test:hosted": "node --test deploy/hosted-demo/tests/hosted-api.test.mjs",
+    "test:mongo": "node --test tests/mongo.mjs tests/*.test.mjs",
+    "build:offline": "bash scripts/offline/build.sh"
   },
   "type": "module",
   "dependencies": {
     "jsqr": "1.4.0",
-    "qrcode": "1.5.4"
+    "mongodb": "7.10.1",
+    "pdfkit": "0.21.0",
+    "qrcode": "1.5.4",
+    "write-excel-file": "4.1.21"
   },
   "devDependencies": {
     "@playwright/test": "1.64.0",

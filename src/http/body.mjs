@@ -1,13 +1,13 @@
 import { fail } from '../errors.mjs';
 
-export async function readJson(request) {
-  if (!request.headers['content-type']?.startsWith('application/json'))
+export async function readJson(request, maximum = 32768) {
+  if (request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
     fail(415, 'Use application/json');
   const chunks = [];
   let length = 0;
   for await (const chunk of request) {
     length += chunk.length;
-    if (length > 32768) fail(413, 'Request too large');
+    if (length > maximum) fail(413, 'Request too large');
     chunks.push(chunk);
   }
   const rawBody = Buffer.concat(chunks).toString('utf8');

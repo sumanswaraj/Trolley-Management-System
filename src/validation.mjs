@@ -1,7 +1,12 @@
 import { fail } from './errors.mjs';
 
 export function requiredText(value, label, maxLength = 120) {
-  if (typeof value !== 'string' || !value.trim() || value.length > maxLength) {
+  if (
+    typeof value !== 'string' ||
+    !value.trim() ||
+    value.includes('\0') ||
+    value.length > maxLength
+  ) {
     fail(400, `Invalid ${label}`);
   }
   return value.trim();

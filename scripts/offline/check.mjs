@@ -1,0 +1,86 @@
+import { readFileSync } from 'node:fs';
+import { chromium } from 'playwright';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import assert from 'node:assert/strict';
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH });
+const errors = [];
+const demo = spawn(process.execPath, ['offline.mjs'], { cwd: 'verify/Smart-Trolley' });
+try {
+  const [bytes] = await once(demo.stdout, 'data');
+  const url = bytes.toString().match(/http:\/\/127.0.0.1:\d+/)[0];
+  const password = bytes.toString().match(/Password\s+(\w+)/)[1];
+  for (const preview of [true, false]) {
+    const p = await browser.newPage({ offline: preview });
+    p.setDefaultTimeout(4000);
+    p.on('pageerror', (e) => errors.push(e.message.slice(0, 130)));
+    await p.route('**/*', (r) => {
+      const u = r.request().url();
+      if (/https?:/.test(u.slice(0, 8)) && !u.startsWith(url + '/')) {
+        errors.push('external request');
+        return r.abort();
+      }
+      return r.continue();
+    });
+    if (preview) await p.setContent(readFileSync('Smart-Trolley-Preview.html', 'utf8'));
+    else await p.goto(url);
+    if (!preview) {
+      await p.fill('[name=username]', 'admin');
+      await p.fill('#password', password);
+      await p.click('#login button[type=submit]');
+    }
+    await p.waitForSelector('h1:text("Plant overview")');
+    await p.click('nav [data-page=kanban]');
+    await p.waitForSelector('.ticket');
+    assert.equal(await p.locator('.ticket').count(), 24);
+    await p.click('nav [data-page=scan]');
+    await p.fill('#lookup [name=code]', 'TAG-1');
+    await p.click('#lookup button[type=submit]');
+    await p.waitForSelector('h3:text("TR-001")');
+    if (!preview) {
+      await p.click('.content [data-page=movement]');
+      await p.selectOption('[name=destination]', 'LINE');
+      await p.fill('[name=expected]', '2039-01-01T10:00');
+      await p.click('#move button[type=submit]');
+      await p
+        .locator('section.card')
+        .filter({ hasText: 'TR-001' })
+        .getByText('Confirm arrival', { exact: true })
+        .first()
+        .click();
+      await p.waitForSelector('h3:text("TR-001")', { state: 'detached' });
+    }
+    for (const name of [
+      'checks',
+      'maintenance',
+      'jobs',
+      'reports',
+      'history',
+      'analytics',
+      'locations',
+      'products',
+      'alerts',
+      'overdue',
+      'import',
+      'users',
+      'policies',
+      'readers',
+      'register',
+      'masters',
+      'audit',
+      'approvals',
+      'fleet',
+    ]) {
+      await p.click('nav [data-page=' + name + ']');
+      await p.waitForSelector('nav [data-page=' + name + '][aria-current]');
+    }
+    console.log(
+      preview ? 'HTML offline check passed' : 'Packaged app sign-in, departure and receipt passed',
+    );
+  }
+} finally {
+  demo.kill('SIGINT');
+  await browser.close();
+  console.log(errors);
+}
+assert.equal(errors.length, 0);

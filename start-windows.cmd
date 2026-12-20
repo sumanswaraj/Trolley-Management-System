@@ -5,7 +5,7 @@ if not exist .env (
  pause
  exit /b 1
 )
-if not exist node_modules\jsqr (
+if not exist node_modules\mongodb (
  call npm ci --omit=dev --ignore-scripts
  if errorlevel 1 exit /b 1
 )

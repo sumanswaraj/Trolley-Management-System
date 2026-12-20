@@ -59,7 +59,8 @@ test('route exceptions require a reason and independent approval, with immutable
     );
     assert.equal(approved.status, 200);
     assert.equal(approved.body.decision_reason, 'Diversion checked by supervisor');
-    assert.throws(() => f.db.exec("UPDATE movements SET policy_flags = '[]'"), /immutable/);
+    if (f.db)
+      assert.throws(() => f.db.exec("UPDATE movements SET policy_flags = '[]'"), /immutable/);
     assert.equal((await f.request('policies', undefined, operator)).status, 403);
   } finally {
     await f.close();
