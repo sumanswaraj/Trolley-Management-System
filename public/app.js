@@ -735,7 +735,11 @@ application.addEventListener('click', async (event) => {
   const button = event.target.closest('button');
   if (!button || mutationPending || (button.form && button.type === 'submit')) return;
   try {
-    if (button.id === 'discard-draft') {
+    if (button.matches('.lane-more')) {
+      const expand = button.getAttribute('aria-expanded') === 'false';
+      button.setAttribute('aria-expanded', String(expand));
+      button.textContent = expand ? 'Show less' : 'Show more';
+    } else if (button.id === 'discard-draft') {
       if (!discardDraft()) return;
       selected = '';
       render();

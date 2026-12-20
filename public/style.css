@@ -752,9 +752,19 @@ label.check {
 }
 #board {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
   gap: 12px;
-  align-items: start;
+}
+.lane:not([open]) {
+  align-self: start;
+}
+.lane[open] {
+  display: grid;
+  grid-template-rows: auto 1fr;
+}
+.lane[open]::details-content {
+  display: flex;
+  flex-direction: column;
 }
 .lane {
   border-top: 3px solid;
@@ -763,11 +773,14 @@ label.check {
   margin: 0;
   padding: 12px;
 }
-.lane-title {
+.lane .lane-title {
   color: inherit;
   cursor: pointer;
   font-size: 13px;
   flex-wrap: nowrap;
+}
+.lane-title b {
+  line-height: 1.2;
 }
 .lane-title span {
   margin-left: auto;
@@ -799,29 +812,64 @@ label.check {
   color: #a3306c;
 }
 .lane-more {
-  margin: 10px 0 0;
-}
-.lane-more summary {
-  padding: 10px 0;
-  text-align: center;
-  font-size: 13px;
+  width: 100%;
   color: #185fbb;
+  padding: 10px 0;
+  margin-top: 8px;
+  border-radius: 6px;
+  font-size: 13px;
 }
-.lane-more:not([open]) summary span:last-child,
-.lane-more[open] summary span:first-child {
+.lane-more:hover {
+  background: #dbe6f5;
+}
+.lane-more::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.lane-more[aria-expanded='true']::after {
+  transform: translateY(2px) rotate(225deg);
+}
+.lane-cards {
+  --ticket-height: 116px;
+  --ticket-gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+.lane-cards:has(+ [aria-expanded='true']) {
+  max-height: calc(4 * (var(--ticket-height) + var(--ticket-gap)));
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.lane-cards:has(+ [aria-expanded='false']) .ticket {
+  min-height: var(--ticket-height);
+}
+.lane-cards:has(+ [aria-expanded='false']) .ticket-detail,
+.lane-cards:has(+ [aria-expanded='true']) .ticket-compact {
   display: none;
 }
-.ticket {
+.lane-cards:has(+ [aria-expanded='false']) .ticket > * {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.lane .ticket {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   text-align: left;
-  justify-content: stretch;
-  gap: 5px;
-  margin-top: 12px;
+  gap: 4px;
+  margin-top: var(--ticket-gap);
   width: 100%;
-  padding: 14px;
+  padding: 12px;
   font-weight: 400;
   color: var(--nav);
   font-size: 13px;
+}
+.ticket:focus-visible {
+  outline-offset: -3px;
 }
 .ticket b {
   font-size: 15px;

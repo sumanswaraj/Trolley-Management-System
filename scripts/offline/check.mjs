@@ -54,15 +54,31 @@ try {
     await p.click('nav [data-page=kanban]');
     await p.waitForSelector('.ticket');
     assert.equal(await p.locator('.ticket').count(), 24);
-    const folded = p.locator('.lane:has(.lane-more)');
-    assert.ok((await folded.count()) >= 2);
-    for (const lane of await folded.all()) {
+    const lanes = p.locator('.lane[open]');
+    const counts = await lanes.locator('.lane-title span').allTextContents();
+    assert.deepEqual(counts.slice(0, 3), ['11', '6', '4']);
+    const controls = await lanes
+      .locator('.lane-more')
+      .evaluateAll((items) => items.slice(0, 3).map((item) => item.getBoundingClientRect().top));
+    assert.equal(new Set(controls).size, 1);
+    const heights = await p
+      .locator('.ticket:visible')
+      .evaluateAll((cards) => cards.map((c) => c.offsetHeight));
+    assert.equal(new Set(heights).size, 1);
+    for (const lane of await lanes.all()) {
       const cards = lane.locator('.ticket:visible');
-      assert.equal(await cards.count(), 4);
-      await lane.locator('.lane-more summary').click();
-      assert.equal(await cards.count(), await lane.locator('.ticket').count());
-      await lane.locator('.lane-more summary').click();
-      assert.equal(await cards.count(), 4);
+      const count = await lane.locator('.ticket').count();
+      const more = lane.locator('.lane-more');
+      assert.equal(await cards.count(), Math.min(count, 4));
+      assert.equal(await more.innerText(), 'Show more');
+      const top = await more.evaluate((button) => button.offsetTop);
+      await more.click();
+      assert.equal(await cards.count(), count);
+      if (count >= 4) assert.equal(await more.evaluate((button) => button.offsetTop), top);
+      assert.equal(await more.innerText(), 'Show less');
+      assert.ok(await lane.locator('.ticket .ticket-detail').first().isVisible());
+      await more.click();
+      assert.equal(await cards.count(), Math.min(count, 4));
     }
     await p.click('nav [data-page=scan]');
     await p.fill('#lookup [name=code]', 'TAG-1');

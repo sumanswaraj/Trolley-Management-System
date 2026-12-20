@@ -232,11 +232,27 @@ function performanceView(days) {
 
 export function board(s, assets) {
   const visibleCards = 4;
-  const ticket = (
-    t,
-  ) => `<button class="card ticket" data-page="scan" data-asset="${e(t.id)}"><b>${e(t.id)}</b><small>${e(t.type)}</small>
-      ${t.move ? route(s, t.move) : e(t.area)}<small>${t.job ? e(t.job.issue) : t.qty ? e(t.batch) + ' · ' + t.qty + ' / ' + t.capacity : 'Empty'}</small>
-      ${t.move ? (t.move.expected < Date.now() ? badge('Overdue') : `<small>Due ${formatTime(t.move.expected)}</small>`) : ''}</button>`;
+  const dueTime = new Intl.DateTimeFormat(undefined, {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
+  const ticket = (t) => {
+    const move = t.move;
+    const overdue = move && move.expected < Date.now();
+    const load = t.qty ? e(t.batch) + ' · ' + e(t.qty) + ' / ' + e(t.capacity) : 'Empty';
+    return `<button class="card ticket" data-page="scan" data-asset="${e(t.id)}">
+      <b>${e(t.id)}</b>
+      <small${move ? ' class="ticket-detail"' : ''}>${e(t.type)}</small>
+      ${move ? `<small class="${overdue ? 'red' : 'blue ticket-compact'}">${overdue ? 'Overdue' : 'Due ' + e(dueTime.format(move.expected))}</small>` : ''}
+      <span>${move ? `<span class="ticket-detail">${e(location(s, move.source))} </span>→ ${e(location(s, move.destination))}` : e(t.area)}</span>
+      <small>${t.job ? e(t.job.issue) : load}</small>
+      <small class="ticket-detail">${move ? 'Due ' + e(formatTime(move.expected)) : 'Home · ' + e(location(s, t.home))}</small>
+      <small class="ticket-detail">Capacity · ${e(t.capacity)} ${e(t.unit)}</small>
+    </button>`;
+  };
   const limit = s.limits?.transit_limit;
   const inTransit = s.trolleys.filter((t) => t.stage === 'In Transit').length;
   return (
@@ -244,22 +260,21 @@ export function board(s, assets) {
       ? `<div class="callout limit">In transit · ${inTransit} / ${limit}${inTransit >= limit ? ' · Confirm arrivals before departing.' : ''}</div>`
       : '') +
     fleetStatuses
-      .map(([stage, , color]) => {
+      .map(([stage, , color], index) => {
         const list = assets.filter((t) => t.stage === stage);
         if (!list.length && assets.length !== s.trolleys.length) return '';
         const title = stage === 'Verify' ? 'User acceptance' : stage;
-        const extra = list.length - visibleCards;
+        const cardsId = `lane-cards-${index}`;
         return `<details class="lane ${color}" aria-label="${title}" ${list.length ? 'open' : ''}>
           <summary class="row lane-title"><b>${title}</b><span>${list.length}</span></summary>
-          ${list.length ? '' : '<p class="hint">No assets</p>'}
-          ${list.slice(0, visibleCards).map(ticket).join('')}
           ${
-            extra > 0
-              ? `<details class="lane-more">
-            <summary><span>Show ${extra} more</span><span>Show less</span></summary>
-            ${list.slice(visibleCards).map(ticket).join('')}
-          </details>`
-              : ''
+            list.length
+              ? `<div class="lane-cards" id="${cardsId}">
+            ${list.slice(0, visibleCards).map(ticket).join('')}
+            ${list.length > visibleCards ? `<div class="ticket-detail">${list.slice(visibleCards).map(ticket).join('')}</div>` : ''}
+          </div>
+          <button class="lane-more" aria-expanded="false" aria-controls="${cardsId}">Show more</button>`
+              : '<p class="hint">No assets</p>'
           }
         </details>`;
       })

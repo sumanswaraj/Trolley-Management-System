@@ -296,15 +296,19 @@ test('Kanban folds after four cards and still searches the whole column', async 
     await page.setViewportSize({ width, height: 840 });
     await expect(visible).toHaveCount(4);
     await expect(lane.locator('.row')).toContainText('5');
-    await expect(page.locator('.lane[aria-label="Available"] .lane-more')).toHaveCount(0);
-    await lane.getByText('Show 1 more').click();
+    await expect(page.locator('.lane[aria-label="Available"] .lane-more')).toHaveText('Show more');
+    await lane.getByText('Show more').click();
     await expect(visible).toHaveCount(5);
     await lane.getByText('Show less').click();
     await expect(visible).toHaveCount(4);
   }
   await page.locator('#search').fill('NEW-5');
   await expect(visible).toHaveCount(1);
-  await expect(lane.locator('.lane-more')).toHaveCount(0);
+  await lane.getByText('Show more').click();
+  await expect(visible).toHaveCount(1);
+  await expect(visible.getByText('Capacity · 10')).toBeVisible();
+  await lane.getByText('Show less').click();
+  await expect(visible.getByText('Capacity · 10')).toBeHidden();
   await visible.click();
   await expect(page.getByRole('heading', { name: 'NEW-5' })).toBeVisible();
 });
@@ -561,7 +565,7 @@ test('all nine Kanban columns collapse independently and fold cards above four',
     await expect(cards).toHaveCount(0);
     await expect(page.locator('.ticket:visible')).toHaveCount(32);
     await lane.locator('.lane-title').click();
-    await lane.getByText('Show 2 more').click();
+    await lane.getByText('Show more').click();
     await expect(cards).toHaveCount(6);
     await lane.getByText('Show less').click();
     await expect(cards).toHaveCount(4);

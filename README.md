@@ -16,7 +16,7 @@ Choose **Load columns**, check the mapping, then select **Preview import**. Exis
 
 ## Movements and reports
 
-- Each Kanban column opens and closes from its heading. Up to four assets appear initially. Use **Show more** to see the rest. On Overview, hover, click or tap a fleet slice or movement day to inspect counts. The legend also works with a keyboard.
+- Each Kanban column opens and closes from its heading. Each column shows up to four compact cards. **Show more** reveals full details and any remaining assets within that column. **Show less** returns to the compact view. On Overview, hover, click or tap a fleet slice or movement day to inspect counts. The legend also works with a keyboard.
 - The header **Refresh** button and switching views preserve departure entries during the current session. A changed trolley requires review before submission. Use **Discard draft** to start again. A full browser reload or sign-out clears the draft.
 - **User management** requires an explicit role and a separate confirmation for Admin access.
 
