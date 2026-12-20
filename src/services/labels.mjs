@@ -4,7 +4,7 @@ import { fail } from '../errors.mjs';
 export function labelService(repository) {
   return {
     async svg(trolleyId) {
-      const trolley = repository.get('SELECT id FROM trolleys WHERE id = ?', trolleyId);
+      const trolley = await repository.trolleyExists(trolleyId);
       if (!trolley) fail(404, 'Trolley not found');
       return QRCode.toString(trolley.id, {
         type: 'svg',

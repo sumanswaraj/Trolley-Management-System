@@ -13,6 +13,11 @@ let mutationPending = false;
 let scanner = null;
 let readerSecret = null;
 
+function setPending(value) {
+  mutationPending = value;
+  for (const button of application.querySelectorAll('nav [data-page]')) button.disabled = value;
+}
+
 function notify(message) {
   const notice = document.getElementById('notice');
   notice.textContent = message;
@@ -127,7 +132,7 @@ application.addEventListener('submit', async (event) => {
   const formId = form.getAttribute('id');
   const submit = form.querySelector('button[type=submit]');
   const errorLabel = form.querySelector('.error');
-  mutationPending = true;
+  setPending(true);
   submit.disabled = true;
   errorLabel.textContent = '';
   try {
@@ -211,7 +216,7 @@ application.addEventListener('submit', async (event) => {
     if (error.status === 401 && formId !== 'login') showLogin();
     else errorLabel.textContent = error.message;
   } finally {
-    mutationPending = false;
+    setPending(false);
     submit.disabled = false;
   }
 });
@@ -450,7 +455,7 @@ application.addEventListener('click', async (event) => {
       button.setAttribute('aria-expanded', String(nav.classList.toggle('expanded')));
     } else if (button.id === 'unload') {
       if (!window.confirm('Has the entire load been removed?')) return;
-      mutationPending = true;
+      setPending(true);
       await api('operations', {
         action: 'unload',
         trolley: selected,
@@ -482,7 +487,7 @@ application.addEventListener('click', async (event) => {
         !window.confirm('Have you verified the work and confirmed the asset is safe?')
       )
         return;
-      mutationPending = true;
+      setPending(true);
       await api('operations', { action: step, trolley: asset, job: Number(job) });
       await refresh();
     } else if (button.dataset.page) {
@@ -503,13 +508,13 @@ application.addEventListener('click', async (event) => {
       readerSecret = null;
       render();
     } else if (button.dataset.more) {
-      mutationPending = true;
+      setPending(true);
       const key = button.dataset.more === 'history' ? 'historyPage' : 'auditPage';
       const next = await api(`${button.dataset.more}?before=${state[key].nextCursor}`);
       state[key] = { items: [...state[key].items, ...next.items], nextCursor: next.nextCursor };
       render();
     } else if (button.dataset.readerRotate || button.dataset.readerDisable) {
-      mutationPending = true;
+      setPending(true);
       button.disabled = true;
       if (
         !window.confirm(
@@ -522,7 +527,7 @@ application.addEventListener('click', async (event) => {
       else await api('readers/deactivate', { id: button.dataset.readerDisable });
       await refresh();
     } else if (button.dataset.action || button.dataset.deactivate) {
-      mutationPending = true;
+      setPending(true);
       button.disabled = true;
       if (button.dataset.deactivate) {
         if (!window.confirm('Deactivate this user and end all their sessions?')) return;
@@ -546,7 +551,7 @@ application.addEventListener('click', async (event) => {
       notify('Record updated');
       await refresh();
     } else if (button.dataset.export) {
-      mutationPending = true;
+      setPending(true);
       button.disabled = true;
       await exportMovements();
     }
@@ -554,7 +559,7 @@ application.addEventListener('click', async (event) => {
     if (error.status === 401) showLogin();
     notify(error.message);
   } finally {
-    mutationPending = false;
+    setPending(false);
     button.disabled = false;
   }
 });

@@ -15,11 +15,14 @@
     "test:load": "node scripts/load-smoke.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test:hosted": "node --test deploy/hosted-demo/tests/hosted-api.test.mjs"
+    "test:hosted": "node --test deploy/hosted-demo/tests/hosted-api.test.mjs",
+    "test:mongo": "node --test tests/mongo.mjs tests/*.test.mjs",
+    "build:offline": "bash scripts/offline/build.sh"
   },
   "type": "module",
   "dependencies": {
     "jsqr": "1.4.0",
+    "mongodb": "7.10.1",
     "qrcode": "1.5.4"
   },
   "devDependencies": {

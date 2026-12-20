@@ -32,90 +32,71 @@ export function readerService(repository, encryptionKey) {
   };
   const generateSecret = () => randomBytes(32).toString('hex');
   return {
-    list(user) {
+    async list(user) {
       requireRole(user, ['Admin']);
       return {
         configured: Boolean(key),
-        readers: repository.all(
-          'SELECT id, name, location, active, created, last_seen FROM readers ORDER BY id',
-        ),
-        tags: repository.all('SELECT * FROM trolley_tags ORDER BY tag'),
-        events: repository.all(
-          'SELECT id, reader, event_id, tag, trolley, observed_at, received_at, location FROM reader_events ORDER BY id DESC LIMIT 50',
-        ),
+        readers: await repository.readers(),
+        tags: await repository.tags(),
+        events: await repository.readerEvents(),
       };
     },
-    create(user, input) {
+    async create(user, input) {
       requireRole(user, ['Admin']);
       requireKey();
       const id = requiredText(input.id, 'reader ID', 40);
       const name = requiredText(input.name, 'reader name');
       const location = requiredText(input.location, 'reader location');
-      if (!repository.get('SELECT id FROM locations WHERE id = ?', location))
-        fail(400, 'Unknown reader location');
+      if (!(await repository.locationExists(location))) fail(400, 'Unknown reader location');
       const secret = generateSecret();
-      repository.transaction(() => {
-        repository.run(
-          'INSERT INTO readers(id, name, location, encrypted_secret, created_by, created) VALUES (?, ?, ?, ?, ?, ?)',
-          id,
-          name,
-          location,
-          encrypt(secret),
-          user.id,
-          Date.now(),
-        );
-        repository.audit(user, 'Reader provisioned', id, { location });
+      await repository.transaction(async () => {
+        await repository.insertReader(id, name, location, encrypt(secret), user.id, Date.now());
+        await repository.audit(user, 'Reader provisioned', id, { location });
       });
       return { id, secret }; // Returned once; never included in list responses or logs.
     },
-    rotate(user, input) {
+    async rotate(user, input) {
       requireRole(user, ['Admin']);
       requireKey();
       const id = requiredText(input.id, 'reader ID');
-      if (!repository.get('SELECT id FROM readers WHERE id = ? AND active = 1', id))
-        fail(404, 'Active reader not found');
+      if (!(await repository.readerEnabled(id))) fail(404, 'Active reader not found');
       const secret = generateSecret();
-      repository.transaction(() => {
-        repository.run('UPDATE readers SET encrypted_secret = ? WHERE id = ?', encrypt(secret), id);
-        repository.audit(user, 'Reader credential rotated', id, {});
+      await repository.transaction(async () => {
+        await repository.rotateReader(encrypt(secret), id);
+        await repository.audit(user, 'Reader credential rotated', id, {});
       });
       return { id, secret };
     },
-    deactivate(user, input) {
+    async deactivate(user, input) {
       requireRole(user, ['Admin']);
       const id = requiredText(input.id, 'reader ID');
-      if (!repository.get('SELECT id FROM readers WHERE id = ?', id)) fail(404, 'Reader not found');
-      repository.transaction(() => {
-        repository.run('UPDATE readers SET active = 0 WHERE id = ?', id);
-        repository.audit(user, 'Reader deactivated', id, {});
+      if (!(await repository.readerExists(id))) fail(404, 'Reader not found');
+      await repository.transaction(async () => {
+        await repository.disableReader(id);
+        await repository.audit(user, 'Reader deactivated', id, {});
       });
     },
-    assignTag(user, input) {
+    async assignTag(user, input) {
       requireRole(user, ['Admin']);
       const tag = requiredText(input.tag, 'RFID / QR tag', 128);
       const trolley = requiredText(input.trolley, 'trolley');
-      if (!repository.get('SELECT id FROM trolleys WHERE id = ?', trolley))
-        fail(400, 'Unknown trolley');
-      repository.transaction(() => {
-        if (repository.get('SELECT id FROM trolleys WHERE id=? AND id<>?', tag, trolley))
+      if (!(await repository.trolleyExists(trolley))) fail(400, 'Unknown trolley');
+      await repository.transaction(async () => {
+        if (await repository.conflictingId(tag, trolley))
           fail(409, 'Tag conflicts with another ID');
-        const previous = repository.get('SELECT trolley FROM trolley_tags WHERE tag = ?', tag);
+        const previous = await repository.tag(tag);
         if (previous && previous.trolley !== trolley)
           fail(409, 'Tag is already assigned to another trolley');
-        repository.run(
-          'INSERT INTO trolley_tags VALUES (?, ?) ON CONFLICT(tag) DO NOTHING',
-          tag,
-          trolley,
-        );
-        repository.audit(user, 'Tag assigned', trolley, { tag });
+        await repository.ensureTag(tag, trolley);
+        await repository.audit(user, 'Tag assigned', trolley, { tag });
       });
     },
-    ingest(headers, rawBody, input) {
+    async ingest(headers, rawBody, input) {
       requireKey();
       const id = requiredText(headers['x-device-id'], 'reader ID', 40);
       const timestamp = Number(headers['x-device-timestamp']);
       const signature = headers['x-device-signature'];
-      const reader = repository.get('SELECT * FROM readers WHERE id = ? AND active = 1', id);
+      const reader = await repository.activeReader(id);
       if (
         !reader ||
         !Number.isSafeInteger(timestamp) ||
@@ -136,12 +117,8 @@ export function readerService(repository, encryptionKey) {
       const payloadHash = createHash('sha256')
         .update(JSON.stringify({ eventId, tag, observedAt }))
         .digest('hex');
-      return repository.transaction(() => {
-        const previous = repository.get(
-          'SELECT * FROM reader_events WHERE reader = ? AND event_id = ?',
-          id,
-          eventId,
-        );
+      return await repository.transaction(async () => {
+        const previous = await repository.readerEvent(id, eventId);
         if (previous) {
           if (previous.payload_hash !== payloadHash)
             fail(409, 'Event ID already used for another observation');
@@ -149,14 +126,9 @@ export function readerService(repository, encryptionKey) {
         }
         if (observedAt > now + 300000 || observedAt < now - 7 * 86400000)
           fail(400, 'Observation must be within the last seven days');
-        const mapping = repository.get('SELECT trolley FROM trolley_tags WHERE tag = ?', tag);
-        const trolley =
-          mapping?.trolley ||
-          repository.get('SELECT id FROM trolleys WHERE id = ?', tag)?.id ||
-          null;
-        const inserted = repository.run(
-          `INSERT INTO reader_events
-          (reader, event_id, tag, trolley, observed_at, received_at, location, payload_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        const mapping = await repository.tag(tag);
+        const trolley = mapping?.trolley || (await repository.trolleyExists(tag))?.id || null;
+        const inserted = await repository.insertReaderEvent(
           id,
           eventId,
           tag,
@@ -166,7 +138,7 @@ export function readerService(repository, encryptionKey) {
           reader.location,
           payloadHash,
         );
-        repository.run('UPDATE readers SET last_seen = ? WHERE id = ?', now, id);
+        await repository.readerSeen(now, id);
         // Observations never silently change trolley location or confirm receipt.
         return { id: Number(inserted.lastInsertRowid), trolley, duplicate: false };
       });

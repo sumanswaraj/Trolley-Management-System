@@ -1,6 +1,12 @@
 # Smart Trolley Management System
 
-Version 0.4.0 is a runnable full-stack plant pilot with a responsive UI, authenticated Node.js API, persistent SQLite storage, configurable plant policies and a signed reader-observation interface. Code is separated into views, controllers, services, validation, security, database access and versioned migrations.
+Version 0.4.0 is a runnable full-stack plant pilot with a responsive UI, authenticated Node.js API, MongoDB or SQLite storage, configurable plant policies and a signed reader-observation interface. Code is separated into views, controllers, services, validation, security, database access and versioned migrations.
+
+## Offline downloads
+
+[Download the HTML preview, Windows x64 package or Node.js package](https://github.com/sumanswaraj/Trolley-Management-System/tree/offline-downloads). The self-contained test launches with sample data in memory. Closing it discards changes. For persistent use, follow the installation steps below.
+
+To rebuild and verify all three downloads on Linux, install development dependencies, Chromium for Playwright, curl, zip and unzip. Run `npm run build:offline`. Outputs and SHA-256 checksums go to `dist/offline`.
 
 ## Connected private demo
 
@@ -10,13 +16,17 @@ Open https://smart-trolley-demo.swarajminiscience199.chatgpt.site and sign in wi
 
 1. Install Node.js 24 or later.
 2. Copy .env.example to .env. Set a unique ADMIN_PASSWORD with at least 12 characters.
-3. Run `npm ci --omit=dev --ignore-scripts` to install the pinned QR packages.
+3. Run `npm ci --omit=dev --ignore-scripts` to install the pinned dependencies.
 4. Run `node --env-file=.env server.mjs`. On Windows, you can double-click start-windows.cmd; it installs production dependencies if missing.
 5. Open http://127.0.0.1:8080 and sign in as admin with your configured password.
 6. Add locations and products in Plant setup. Register a trolley or bin and complete its commissioning check. Create named accounts for operators and independent reviewers.
 7. Configure compatibility, routes and location rights in Plant rules before enabling enforcement.
 
 ADMIN_PASSWORD bootstraps the first account only; changing it after initial setup does not reset an existing password. Reader provisioning additionally requires DEVICE_ENCRYPTION_KEY; manual/QR workflows work without it.
+
+## Choose storage
+
+With both MongoDB variables empty the Node app uses `data/trolley.sqlite`. To use MongoDB, set `MONGODB_URI` in your private `.env` before starting the app. The URI must point to a replica set or Atlas cluster with a dedicated database. The optional `MONGODB_DB` overrides the database name. See [MongoDB setup and testing](docs/MONGODB.md). Startup logs the selected backend. Changing storage does not migrate existing data.
 
 ## Included features and packages
 
@@ -34,7 +44,7 @@ The original supplied demo is preserved as public/prototype.html for reference. 
 
 ## Plant operations
 
-The Node app applies migration 005 automatically. Back up the SQLite database before upgrading. Existing assets keep their status. Newly registered assets, including those created by API clients, stay inactive until a supervisor or administrator submits a passing inspection through `POST /api/operations` with action `inspect`. Trolleys require label, wheels, brake, frame, slots and clean. Bins require label, body and clean. Each value must be `OK` or `NG`.
+SQLite applies migration 005 automatically. Back up the SQLite database before upgrading. Existing assets keep their status. Newly registered assets, including those created by API clients, stay inactive until a supervisor or administrator submits a passing inspection through `POST /api/operations` with action `inspect`. Trolleys require label, wheels, brake, frame, slots and clean. Bins require label, body and clean. Each value must be `OK` or `NG`.
 
 - Use Scan trolley / bin to find an asset by ID, camera or registered tag. Confirm unloading only after removing the entire load.
 - A failed daily inspection opens a repair ticket and blocks movement. A label-only fault on an active asset generates a re-tag alert. Verify the displayed inspection criteria against the manufacturer's standards before use.

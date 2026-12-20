@@ -33,9 +33,9 @@ test('authenticated workflow persists departure, deduplicates retries and confir
     assert.equal(state.trolleys[0].location, 'LINE');
     assert.equal(state.trolleys[0].version, 3);
     assert.equal(state.movements.length, 1);
-    assert.throws(() => f.db.exec('DELETE FROM audit'), /append-only/);
-    assert.throws(() => f.db.exec('DELETE FROM movements'), /cannot be deleted/);
-    assert.throws(() => f.db.exec('UPDATE movements SET qty = 2'), /immutable/);
+    if (f.db) assert.throws(() => f.db.exec('DELETE FROM audit'), /append-only/);
+    if (f.db) assert.throws(() => f.db.exec('DELETE FROM movements'), /cannot be deleted/);
+    if (f.db) assert.throws(() => f.db.exec('UPDATE movements SET qty = 2'), /immutable/);
   } finally {
     await f.close();
   }

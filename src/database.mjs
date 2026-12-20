@@ -1,3 +1,4 @@
+import { sqliteQueries } from './sqlite-queries.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -35,7 +36,17 @@ export function openDatabase(filename) {
     }
   }
 
-  return {
+  // One SQLite connection must not interleave requests across awaits.
+  let pending = Promise.resolve();
+  const repository = {
+    request(_write, action) {
+      const result = pending.then(action);
+      pending = result.then(
+        () => {},
+        () => {},
+      );
+      return result;
+    },
     raw: database,
     get(sql, ...parameters) {
       return database.prepare(sql).get(...parameters);
@@ -46,10 +57,10 @@ export function openDatabase(filename) {
     run(sql, ...parameters) {
       return database.prepare(sql).run(...parameters);
     },
-    transaction(action) {
+    async transaction(action) {
       database.exec('BEGIN IMMEDIATE');
       try {
-        const result = action();
+        const result = await action();
         database.exec('COMMIT');
         return result;
       } catch (error) {
@@ -66,4 +77,5 @@ export function openDatabase(filename) {
       database.close();
     },
   };
+  return Object.assign(repository, sqliteQueries(repository));
 }

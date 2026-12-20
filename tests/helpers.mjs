@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createApp } from '../server.mjs';
 
 export async function fixture(dbPath = ':memory:', options = {}) {
-  const app = createApp({
+  const testUri = dbPath === ':memory:' && !options.mongoUri && process.env.TEST_MONGODB_URI;
+  const database = 'trolley_test_' + randomUUID().replaceAll('-', '');
+  const app = await createApp({
+    ...(testUri ? { mongoUri: testUri, mongoDatabase: database } : {}),
     dbPath,
     adminPassword: 'test-password-123',
     logger: () => {},
@@ -39,7 +43,16 @@ export async function fixture(dbPath = ':memory:', options = {}) {
     async close() {
       app.server.closeAllConnections();
       await new Promise((resolve) => app.server.close(resolve));
-      app.repository.close();
+      await app.repository.close();
+      if (testUri) {
+        const { MongoClient } = await import('mongodb');
+        const client = new MongoClient(testUri);
+        try {
+          await client.db(database).dropDatabase();
+        } finally {
+          await client.close();
+        }
+      }
     },
   };
 }

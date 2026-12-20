@@ -7,7 +7,7 @@ import { requireRole, MANAGER_ROLES } from '../security.mjs';
 /** All state transitions happen in a transaction, with optimistic version checks. */
 export function movementService(repository, policies) {
   return {
-    request(user, input, preview = false) {
+    async request(user, input, preview = false) {
       const trolley = requiredText(input.trolley, 'trolley');
       const destination = requiredText(input.destination, 'destination');
       const key = preview ? null : requiredText(input.key, 'request key', 100);
@@ -34,42 +34,37 @@ export function movementService(repository, policies) {
         user: user.id,
       });
 
-      return repository.transaction(() => {
+      return await repository.transaction(async () => {
         // Matching retries still succeed after the requested arrival time has passed.
-        const previous = !preview && repository.get('SELECT * FROM movements WHERE key = ?', key);
+        const previous = !preview && (await repository.movementForKey(key));
         if (previous) {
           if (previous.payload !== payload)
             fail(409, 'Request key already used with different data');
           return previous;
         }
         if (expected <= Date.now()) fail(400, 'Expected time must be in the future');
-        const current = repository.get(
-          'SELECT * FROM trolleys WHERE id = ? AND active = 1',
-          trolley,
-        );
-        const location = repository.get('SELECT * FROM locations WHERE id = ?', destination);
+        const current = await repository.activeTrolley(trolley);
+        const location = await repository.location(destination);
         if (!current || !location) fail(400, 'Unknown trolley or destination');
-        requireReady(repository, trolley);
-        policies.requireLocation(user, current.location, 'depart');
+        await requireReady(repository, trolley);
+        await policies.requireLocation(user, current.location, 'depart');
         if (current.version !== version) fail(409, 'Trolley changed. Refresh and retry');
         if (current.location === destination) fail(400, 'Choose a different destination');
         if (quantity > current.capacity) fail(400, 'Quantity exceeds trolley capacity');
-        if (product && !repository.get('SELECT id FROM products WHERE id = ?', product))
-          fail(400, 'Unknown product');
-        if (
-          repository.get(
-            "SELECT id FROM movements WHERE trolley = ? AND state IN ('Pending', 'In Transit')",
-            trolley,
-          )
-        ) {
+        if (product && !(await repository.productExists(product))) fail(400, 'Unknown product');
+        if (await repository.openMovement(trolley)) {
           fail(409, 'Trolley already has an open movement');
         }
-        const productRecord = product
-          ? repository.get('SELECT * FROM products WHERE id = ?', product)
-          : null;
-        const evaluation = policies.evaluate(current, destination, productRecord, quantity, batch);
+        const productRecord = product ? await repository.product(product) : null;
+        const evaluation = await policies.evaluate(
+          current,
+          destination,
+          productRecord,
+          quantity,
+          batch,
+        );
         if (!location.external && !evaluation.requiresQuality && !evaluation.flags.length)
-          policies.checkTransitLimit();
+          await policies.checkTransitLimit();
         if (preview) return { ...evaluation, external: Boolean(location.external) };
         if (evaluation.flags.length && exceptionReason.length < 10) {
           fail(
@@ -81,10 +76,7 @@ export function movementService(repository, policies) {
           location.external || evaluation.flags.length || evaluation.requiresQuality
             ? 'Pending'
             : 'In Transit';
-        const inserted = repository.run(
-          `INSERT INTO movements
-          (trolley, source, destination, product, batch, qty, state, requested_by, created, expected, key, payload, version, policy_flags, exception_reason, requires_quality)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        const inserted = await repository.insertMovement(
           trolley,
           current.location,
           destination,
@@ -103,28 +95,19 @@ export function movementService(repository, policies) {
           Number(evaluation.requiresQuality),
         );
         if (status === 'In Transit') {
-          repository.run(
-            "UPDATE trolleys SET status = 'In Transit', product = ?, batch = ?, qty = ?, version = version + 1 WHERE id = ?",
-            product,
-            batch,
-            quantity,
-            trolley,
-          );
+          await repository.depart(product, batch, quantity, trolley);
         }
-        repository.audit(user, 'Movement requested', trolley, { destination, status });
-        return repository.get('SELECT * FROM movements WHERE id = ?', inserted.lastInsertRowid);
+        await repository.audit(user, 'Movement requested', trolley, { destination, status });
+        return await repository.movement(inserted.lastInsertRowid);
       });
     },
-    transition(user, id, action, input = {}) {
-      return repository.transaction(() => {
-        const movement = repository.get(
-          'SELECT * FROM movements WHERE id = ?',
-          integer(id, 'movement ID'),
-        );
+    async transition(user, id, action, input = {}) {
+      return await repository.transaction(async () => {
+        const movement = await repository.movement(integer(id, 'movement ID'));
         if (!movement) fail(404, 'Movement not found');
-        const trolley = repository.get('SELECT * FROM trolleys WHERE id = ?', movement.trolley);
+        const trolley = await repository.trolley(movement.trolley);
         if (action === 'receive' || action === 'resolve') {
-          policies.requireLocation(user, movement.destination, 'receive');
+          await policies.requireLocation(user, movement.destination, 'receive');
           const resolving = action === 'resolve';
           if (resolving) {
             requireRole(user, ['Admin', 'Quality User']);
@@ -159,28 +142,19 @@ export function movementService(repository, policies) {
           if (
             verdict === 'Deviation' &&
             Math.abs(counted - movement.qty) * 100 >
-              movement.qty * policies.settings().tolerance + 1e-8
+              movement.qty * (await policies.settings()).tolerance + 1e-8
           )
             fail(400, 'Quantity outside tolerance. Hold for quality review or reject.');
           if (verdict === 'Asset fault' && counted !== movement.qty)
             fail(400, 'Resolve quantity differences before transferring a load');
           const destination = movement.destination;
-          const external = repository.get(
-            'SELECT external FROM locations WHERE id=?',
-            destination,
-          ).external;
+          const external = (await repository.externalLocation(destination)).external;
           let spare = null;
           if (verdict === 'Asset fault') {
             if (counted > 0) {
               spare = requiredText(input.spare, 'replacement asset');
-              requireReady(repository, spare);
-              const target = repository.get(
-                `SELECT * FROM trolleys WHERE id=? AND active=1 AND location=? AND status='Available'
-                AND NOT EXISTS(SELECT 1 FROM movements WHERE trolley=? AND state IN ('Pending','In Transit'))`,
-                spare,
-                destination,
-                spare,
-              );
+              await requireReady(repository, spare);
+              const target = await repository.availableSpare(spare, destination, spare);
               if (
                 !target ||
                 target.capacity < counted ||
@@ -191,22 +165,12 @@ export function movementService(repository, policies) {
                   409,
                   'Choose an available matching spare with enough capacity at the destination',
                 );
-              repository.run(
-                "UPDATE trolleys SET product=?,batch=?,qty=?,status='In Use',version=version+1 WHERE id=?",
-                movement.product,
-                movement.batch,
-                counted,
-                spare,
-              );
-              repository.run(
-                "UPDATE trolleys SET product=NULL,batch='',qty=0 WHERE id=?",
-                trolley.id,
-              );
+              await repository.loadSpare(movement.product, movement.batch, counted, spare);
+              await repository.clearLoad(trolley.id);
             }
-            reportFault(repository, user, trolley.id, note);
+            await reportFault(repository, user, trolley.id, note);
           }
-          repository.run(
-            `UPDATE movements SET state=?,received=COALESCE(received,?),received_by=COALESCE(received_by,?),judgement=?,receipt_note=?,spare=?,counted=?,receipt_issue=? WHERE id=?`,
+          await repository.recordReceipt(
             verdict === 'Reject' ? 'Rejected' : 'Received',
             Date.now(),
             user.id,
@@ -218,8 +182,7 @@ export function movementService(repository, policies) {
             movement.id,
           );
           if (!spare && !['Hold', 'Reject'].includes(verdict)) {
-            repository.run(
-              'UPDATE trolleys SET qty=?,product=?,batch=? WHERE id=?',
+            await repository.setLoad(
               counted,
               counted ? movement.product : null,
               counted ? movement.batch : '',
@@ -231,29 +194,20 @@ export function movementService(repository, policies) {
             : (verdict === 'Reject' ? movement.qty : counted) > 0 && !spare
               ? 'In Use'
               : 'Available';
-          repository.run(
-            'UPDATE trolleys SET location=?,status=?,version=version+1 WHERE id=?',
-            destination,
-            status,
-            trolley.id,
-          );
+          await repository.arrive(destination, status, trolley.id);
           if (verdict === 'Reject') {
-            policies.requireLocation(user, destination, 'depart');
+            await policies.requireLocation(user, destination, 'depart');
             const expected = integer(input.expected, 'expected return');
             if (expected <= Date.now()) fail(400, 'Choose a future return time');
-            const load = movement.product
-              ? repository.get('SELECT * FROM products WHERE id=?', movement.product)
-              : null;
-            const evaluation = policies.evaluate(
+            const load = movement.product ? await repository.product(movement.product) : null;
+            const evaluation = await policies.evaluate(
               { ...trolley, location: destination },
               movement.source,
               load,
               movement.qty,
               movement.batch,
             );
-            repository.run(
-              `INSERT INTO movements(trolley,source,destination,product,batch,qty,state,requested_by,created,expected,key,payload,version,policy_flags,exception_reason,requires_quality)
-              VALUES(?,?,?,?,?,?,'Pending',?,?,?,?,?,?,?,?,?)`,
+            await repository.insertReturn(
               trolley.id,
               destination,
               movement.source,
@@ -271,27 +225,29 @@ export function movementService(repository, policies) {
               Number(evaluation.requiresQuality),
             );
           }
-          repository.audit(user, resolving ? 'Quality decision' : 'Receipt judgement', trolley.id, {
-            movement: id,
-            verdict,
-            note,
-            spare,
-            counted,
-            issue,
-          });
+          await repository.audit(
+            user,
+            resolving ? 'Quality decision' : 'Receipt judgement',
+            trolley.id,
+            {
+              movement: id,
+              verdict,
+              note,
+              spare,
+              counted,
+              issue,
+            },
+          );
         } else if (action === 'approve' || action === 'reject') {
           const flags = JSON.parse(movement.policy_flags);
-          const destination = repository.get(
-            'SELECT external FROM locations WHERE id = ?',
-            movement.destination,
-          );
+          const destination = await repository.externalLocation(movement.destination);
           const allowedRoles = movement.requires_quality
             ? flags.length || destination.external
               ? ['Admin']
               : ['Admin', 'Quality User']
             : MANAGER_ROLES;
           requireRole(user, allowedRoles);
-          policies.requireLocation(user, movement.destination, 'receive');
+          await policies.requireLocation(user, movement.destination, 'receive');
           const decisionReason = typeof input.reason === 'string' ? input.reason.trim() : '';
           if (
             action === 'approve' &&
@@ -306,19 +262,17 @@ export function movementService(repository, policies) {
           if (movement.state !== 'Pending') fail(409, 'Request already decided');
           if (trolley.version !== movement.version) fail(409, 'Trolley state changed');
           if (action === 'approve') {
-            requireReady(repository, trolley.id);
-            policies.checkTransitLimit();
+            await requireReady(repository, trolley.id);
+            await policies.checkTransitLimit();
           }
-          repository.run(
-            'UPDATE movements SET state = ?, approved_by = ?, decision_reason = ? WHERE id = ?',
+          await repository.decide(
             action === 'approve' ? 'In Transit' : 'Rejected',
             user.id,
             decisionReason,
             movement.id,
           );
           if (action === 'approve') {
-            repository.run(
-              "UPDATE trolleys SET status = 'In Transit', product = ?, batch = ?, qty = ?, version = version + 1 WHERE id = ?",
+            await repository.depart(
               movement.product,
               movement.batch,
               movement.qty,
@@ -326,8 +280,10 @@ export function movementService(repository, policies) {
             );
           }
         } else fail(400, 'Unknown movement action');
-        repository.audit(user, `Movement ${action}`, movement.trolley, { movement: movement.id });
-        return repository.get('SELECT * FROM movements WHERE id = ?', movement.id);
+        await repository.audit(user, `Movement ${action}`, movement.trolley, {
+          movement: movement.id,
+        });
+        return await repository.movement(movement.id);
       });
     },
   };

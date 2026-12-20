@@ -8,7 +8,8 @@ test.beforeEach(async () => {
   await prepare(application);
 });
 test.afterEach(async () => {
-  await application.close();
+  await application?.close();
+  application = undefined;
 });
 
 async function signIn(page, username = 'admin') {
@@ -103,7 +104,7 @@ test('camera fallback decodes a real QR image, fills the form and stops the stre
   await expect(page.getByLabel('Scan / trolley ID', { exact: true })).toHaveValue('TR-001');
   await expect(page.locator('#scan-status')).toContainText('Scanned TR-001');
   await expect.poll(() => page.evaluate(() => window.stoppedCameraTracks)).toBeGreaterThan(0);
-  expect(application.repository.get('SELECT COUNT(*) AS n FROM movements').n).toBe(0);
+  expect((await application.repository.recentMovements()).length).toBe(0);
 });
 
 test('camera permission rejection preserves USB and manual workflows', async ({ page }) => {
@@ -127,6 +128,7 @@ test('administrator can configure plant policy and provision a one-time reader c
   await navigate(page, 'Plant rules', 'Plant rules');
   await page.getByLabel('Enforce allowed product routes', { exact: true }).check();
   await page.getByRole('button', { name: 'Save enforcement', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Save enforcement', exact: true })).toBeEnabled();
   await expect(page.getByLabel('Enforce allowed product routes', { exact: true })).toBeChecked();
   await navigate(page, 'Readers & tags', 'Readers & tags');
   await page.getByLabel('Reader ID', { exact: true }).fill('LINE-GATE');

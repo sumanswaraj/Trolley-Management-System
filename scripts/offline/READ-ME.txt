@@ -1,0 +1,24 @@
+Smart Trolley | Offline test
+
+Extract the entire ZIP to a local folder before starting.
+Windows x64 with bundled Node: double-click Start-Windows.cmd.
+Other systems or lightweight ZIP: install Node.js 24 or later first.
+In a terminal in this folder, run node offline.mjs
+All required npm packages are included. No npm install is needed.
+
+Open the address printed in the terminal. Sign in as admin using the temporary
+password printed there. The same password works with operator, supervisor
+and quality. The address and password change each time the app starts.
+
+Try these workflows
+1. Check Overview and Kanban board. Search TR-001 or scan TAG-1 by entering
+   it under Scan trolley / bin. Choose Record departure, destination LINE,
+   and a future arrival time. Confirm arrival and check Movement history.
+2. Open Approvals to review the sample operator's external request.
+3. Open NG feedback. Verify the sample repair for TR-014 as admin.
+4. Add a new bin and complete the commissioning checklist. Use Reports to
+   inspect movement totals and the preventive maintenance schedule.
+
+Only use sample information. All changes, credentials, photos and settings
+are held in memory. Stop with Ctrl+C to discard the test session.
+This isolated test does not connect to a production database or live readers.

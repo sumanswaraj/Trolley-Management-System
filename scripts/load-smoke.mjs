@@ -3,7 +3,7 @@ import { performance } from 'node:perf_hooks';
 import { createApp } from '../server.mjs';
 
 // Always creates an isolated database; never targets a production installation.
-const { server, repository } = createApp({
+const { server, repository } = await createApp({
   dbPath: ':memory:',
   adminPassword: 'isolated-load-test-password',
   logger: () => {},
@@ -75,5 +75,5 @@ try {
 } finally {
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
-  repository.close();
+  await repository.close();
 }
