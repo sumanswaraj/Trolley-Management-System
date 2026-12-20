@@ -6,4 +6,4 @@ For the read-only preview, download the HTML preview ZIP, extract it and open **
 
 Open the address printed in the terminal. Sign in as **admin** with the temporary password shown there. The same password works for **operator**, **supervisor** and **quality**. The demo starts with 24 sample assets. Closing the app discards edits. Use sample data only.
 
-[App source](https://github.com/sumanswaraj/Trolley-Management-System/commit/1cc0189e88929e104a1c2149498f14230166be7f) · [Checksums](SHA256SUMS)
+[App source](https://github.com/sumanswaraj/Trolley-Management-System/commit/dfcc8c8fc29aa281fee3870b5a667af58a13d5a4) · [Checksums](SHA256SUMS)
