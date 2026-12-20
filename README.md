@@ -16,6 +16,10 @@ Choose **Load columns**, check the mapping, then select **Preview import**. Exis
 
 ## Movements and reports
 
+- Each Kanban column opens and closes from its heading. Up to four assets appear initially. Use **Show more** to see the rest. On Overview, hover, click or tap a fleet slice or movement day to inspect counts. The legend also works with a keyboard.
+- The header **Refresh** button and switching views preserve departure entries during the current session. A changed trolley requires review before submission. Use **Discard draft** to start again. A full browser reload or sign-out clears the draft.
+- **User management** requires an explicit role and a separate confirmation for Admin access.
+
 - **Movement history** displays ten records per page. Use **More filters** to narrow by date, operator, location, asset, product, movement type or state. CSV, Excel and PDF include all matching rows within the export limits.
 - **Reports** includes daily movements, history, exceptions, fleet utilization, occupancy, batches, overdue assets, outside plant, returns, maintenance and analytics. The date range applies to requests. Arrival and return performance use actual receipt dates. Current plant reports show the live snapshot. For more than 2,000 PDF rows or 20,000 movement requests, narrow the date range.
 - **Scan trolley / bin** shows the current load, recent receipts and inspection results. Managers can edit an asset or put it into maintenance. **Alerts** includes issue review, product mismatches and personal notifications. Reminders appear in the app.

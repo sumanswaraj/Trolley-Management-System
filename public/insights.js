@@ -78,6 +78,7 @@ export function reportsView(s, analytics = false) {
   if (d && kind !== 'pm') {
     const { items, controls } = paginate(s, d.rows);
     content = `<section class="card mt"><div class="row"><h3>${e(d.title)} · ${d.rows.length}</h3>${downloadButtons(params)}</div>
+ ${range ? `<p class="hint">${e(formatTime(r.from))} – ${e(formatTime(r.to))} (local time) · Daily totals use UTC</p>` : ''}
  ${kind === 'daily' ? timingView(r) : ''}${analytics ? charts(d.rows) : ''}
  ${dataTable(
    d.columns.map(e),

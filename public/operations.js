@@ -83,6 +83,18 @@ export function matches(s, t, q) {
 function metrics(items) {
   return `<div class="cards">${items.map(([name, count, symbol, color, page]) => `<button class="card metric ${color}" data-page="${page}"><span>${name}</span><strong>${count}</strong><i>${icon(symbol)}</i></button>`).join('')}</div>`;
 }
+const fleetStatuses = [
+  ['Available', 'Available', 'green'],
+  ['In Use', 'In use', 'amber'],
+  ['In Transit', 'In transit', 'blue'],
+  ['Pending', 'Pending', 'pending-tone'],
+  ['Outside Plant', 'Outside plant', 'outside-tone'],
+  ['Hold', 'Hold', 'red'],
+  ['Maintenance', 'Maintenance', 'purple'],
+  ['Verify', 'User acceptance', 'verify-tone'],
+  ['Inactive', 'Inactive', 'grey'],
+];
+
 export function dashboard(s) {
   const assets = s.trolleys;
   const count = (name) => assets.filter((t) => t.stage === name).length;
@@ -92,13 +104,9 @@ export function dashboard(s) {
     (s.deadlines || []).filter((d) => d.due < Date.now()).map((d) => [d.trolley, d]),
   );
   const late = assets.filter((t) => due.has(t.id) || t.move?.expected < Date.now());
-  const groups = [
-    ['Available', count('Available'), 'green'],
-    ['In use', count('In Use'), 'amber'],
-    ['In transit', count('In Transit'), 'blue'],
-    ['Maintenance', count('Maintenance') + count('Verify'), 'purple'],
-  ];
-  groups.push(['Other', assets.length - groups.reduce((sum, g) => sum + g[1], 0), 'grey']);
+  const groups = fleetStatuses.map(([stage, label, color]) => [label, count(stage), color]);
+  const unclassified = assets.length - groups.reduce((sum, group) => sum + group[1], 0);
+  if (unclassified) groups.push(['Other', unclassified, 'grey']);
   let offset = 0;
   const point = (n) => {
     const angle = (2 * Math.PI * n) / assets.length;
@@ -168,7 +176,7 @@ export function dashboard(s) {
       ['Available', count('Available'), 'check', 'green', 'kanban'],
       ['In transit', count('In Transit'), 'transit', 'blue', 'inbound'],
       ['Overdue', late.length, 'clock', 'red', 'overdue'],
-      ['Maintenance', groups[3][1], 'policies', 'purple', 'maintenance'],
+      ['Maintenance', count('Maintenance'), 'policies', 'purple', 'maintenance'],
     ])}
     ${!assets.length && canManagePlant(s.user) ? `<div class="callout">${s.locations.length ? go('register', 'Register your first trolley or bin') : go('masters', 'Add a location to get started')}</div>` : ''}
     <div class="grid overview">
@@ -213,8 +221,13 @@ function performanceView(days) {
   });
   const peak = Math.max(1, ...cols.map((d) => d.requested));
   return `<section class="card mt"><div class="row"><h3>Movement performance</h3>${go('reports', 'View reports')}</div><p class="hint">Last 7 days by request date (UTC)</p>
-    <div class="bar-chart">${cols.map((d) => `<div><b>${d.requested}</b><svg viewBox="0 0 60 82" aria-label="${d.requested} requested, ${d.received} received, ${d.rejected} rejected">${['requested', 'received', 'rejected'].map((key, i) => `<rect rx="2" x="${i * 18 + 4}" y="${81 - (80 * d[key]) / peak}" height="${(80 * d[key]) / peak}" width="15" fill="${['#236cc5', '#10835e', '#c44135'][i]}"/>`).join('')}</svg>${d.day.slice(5)}</div>`).join('')}</div>
-    <div class="actions"><b class="blue">Requested</b><b class="green">Received</b><b class="red">Rejected</b></div></section>`;
+    <div class="bar-chart" role="group" aria-label="Daily movement counts">${cols
+      .map((d) => {
+        const description = `${d.day} UTC · ${d.requested} requested · ${d.received} received · ${d.rejected} rejected`;
+        return `<button type="button" data-day="${d.day}" aria-pressed="false" aria-label="${e(description)}"><b>${d.requested}</b><svg viewBox="0 0 60 82" aria-hidden="true">${['requested', 'received', 'rejected'].map((key, i) => `<rect rx="2" x="${i * 18 + 4}" y="${81 - (80 * d[key]) / peak}" height="${(80 * d[key]) / peak}" width="15" fill="${['#236cc5', '#10835e', '#c44135'][i]}"/>`).join('')}</svg>${e(d.day.slice(5))}</button>`;
+      })
+      .join('')}</div>
+    <div class="actions" role="status" aria-atomic="true"><b class="blue">Requested</b><b class="green">Received</b><b class="red">Rejected</b></div></section>`;
 }
 
 export function board(s, assets) {
@@ -224,31 +237,21 @@ export function board(s, assets) {
   ) => `<button class="card ticket" data-page="scan" data-asset="${e(t.id)}"><b>${e(t.id)}</b><small>${e(t.type)}</small>
       ${t.move ? route(s, t.move) : e(t.area)}<small>${t.job ? e(t.job.issue) : t.qty ? e(t.batch) + ' · ' + t.qty + ' / ' + t.capacity : 'Empty'}</small>
       ${t.move ? (t.move.expected < Date.now() ? badge('Overdue') : `<small>Due ${formatTime(t.move.expected)}</small>`) : ''}</button>`;
-  const lanes = [
-    'Available',
-    'Pending',
-    'In Transit',
-    'In Use',
-    'Outside Plant',
-    'Hold',
-    'Maintenance',
-    'Verify',
-    'Inactive',
-  ];
   const limit = s.limits?.transit_limit;
   const inTransit = s.trolleys.filter((t) => t.stage === 'In Transit').length;
   return (
     (limit
       ? `<div class="callout limit">In transit · ${inTransit} / ${limit}${inTransit >= limit ? ' · Confirm arrivals before departing.' : ''}</div>`
       : '') +
-    lanes
-      .map((stage) => {
+    fleetStatuses
+      .map(([stage, , color]) => {
         const list = assets.filter((t) => t.stage === stage);
-        if (!list.length && !lanes.slice(0, 4).includes(stage)) return '';
+        if (!list.length && assets.length !== s.trolleys.length) return '';
         const title = stage === 'Verify' ? 'User acceptance' : stage;
         const extra = list.length - visibleCards;
-        return `<section class="lane ${tones[stage]}" aria-label="${title}">
-          <div class="row"><b>${title}</b>${list.length}</div>
+        return `<details class="lane ${color}" aria-label="${title}" ${list.length ? 'open' : ''}>
+          <summary class="row lane-title"><b>${title}</b><span>${list.length}</span></summary>
+          ${list.length ? '' : '<p class="hint">No assets</p>'}
           ${list.slice(0, visibleCards).map(ticket).join('')}
           ${
             extra > 0
@@ -258,7 +261,7 @@ export function board(s, assets) {
           </details>`
               : ''
           }
-        </section>`;
+        </details>`;
       })
       .join('')
   );

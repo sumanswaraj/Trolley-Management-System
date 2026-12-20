@@ -120,7 +120,8 @@ function movementTable(state, movements, mode = 'history') {
 
 function movementView(state) {
   return `<div class="grid">
-      <section class="card"><h3>Record departure</h3>
+      <section class="card"><div class="row"><h3>Record departure</h3><button type="button" class="link" id="discard-draft" hidden>Discard draft</button></div>
+        <div class="callout" id="draft-conflict" role="alert" hidden><p></p><button type="button" class="btn" id="review-draft">I’ve reviewed the changes</button></div>
         ${camera}
         ${form(
           'move',
@@ -224,7 +225,7 @@ function mastersView(state) {
     <section class="card"><h3>Product</h3>
       ${form('products', inputField('Product code', 'id') + inputField('Product name', 'name') + inputField('Category', 'category', 'text', 'value="Unspecified"') + inputField('Quantity unit', 'unit', 'text', 'value="pcs" maxlength="20"') + '<label>Part number<input name="part_number"></label><label>Part group<input name="part_group"></label><label>Customer<input name="customer"></label><label>Packaging quantity<input type="number" name="packaging_qty" min="0.001" step="any"></label>', 'Add product')}
     </section>
-    <section class="card"><div class="row"><h3>Registered records</h3><button class="btn" data-page="register">Register asset</button></div>
+    <section class="card registered"><div class="row"><h3>Registered records</h3><button class="btn" data-page="register">Register asset</button></div>
       ${dataTable(
         ['Location ID', 'Name', 'Minimum'],
         state.locations.map(
@@ -259,24 +260,48 @@ function usersView(state) {
           selectField(
             'Role',
             'role',
-            ['Admin', 'Plant Manager', 'Supervisor', 'Operator', 'Quality User', 'Store User']
-              .map((role) => `<option>${role}</option>`)
-              .join(''),
-          ),
+            '<option value="" disabled selected>Choose a role</option>' +
+              ['Operator', 'Store User', 'Quality User', 'Supervisor', 'Plant Manager', 'Admin']
+                .map((role) => `<option>${role}</option>`)
+                .join(''),
+          ) +
+          '<p class="callout" id="admin-warning" role="status" hidden>Admins can manage accounts, change plant rules, issue reader credentials and approve other users’ requests.</p>',
         'Create user',
       )}
-    </section><section class="card"><h3>Accounts</h3>
+    </section><section class="card accounts"><h3>Accounts</h3>
       ${dataTable(
         ['User', 'Role', 'Status', 'Action'],
         (state.accounts || []).map(
           (user) => `<tr>
         <td>${escape(user.name)}<div class="hint">${escape(user.username)}</div></td>
         <td>${escape(user.role)}</td><td>${user.active ? 'Active' : 'Inactive'}</td>
-        <td>${user.active && user.id !== state.user.id ? `<button class="btn danger" data-deactivate="${user.id}">Deactivate</button>` : '—'}</td>
+        <td class="account-action">${user.active && user.id !== state.user.id ? `<button class="btn danger" data-deactivate="${user.id}">Deactivate</button>` : '—'}</td>
       </tr>`,
         ),
       )}
     </section></div>`;
+}
+
+function auditView(rows) {
+  if (!rows.length) return dataTable([], []);
+  const table = dataTable(
+    ['Time', 'User', 'Action', 'Entity', 'Details'],
+    rows.map(
+      (event) =>
+        `<tr><td>${formatTime(event.ts)}</td><td>${escape(event.actor_name)}</td><td>${escape(event.action)}</td><td>${escape(event.entity)}</td><td>${escape(event.detail)}</td></tr>`,
+    ),
+  );
+  const cards = rows
+    .map(
+      (event) => `<article>
+    <h3>${escape(event.action)}</h3>
+    <div>${escape(event.actor_name)} · ${escape(event.entity)}</div>
+    <time datetime="${new Date(event.ts).toISOString()}">${formatTime(event.ts)}</time>
+    <details><summary>Details</summary><p>${escape(event.detail)}</p></details>
+  </article>`,
+    )
+    .join('');
+  return `<div class="audit-list">${table}<div class="audit-cards">${cards}</div></div>`;
 }
 
 function pageContent(state, page) {
@@ -350,15 +375,7 @@ function pageContent(state, page) {
         ) +
         filters(state, audit) +
         `<section class="card mt">${
-          audit
-            ? dataTable(
-                ['Time', 'User', 'Action', 'Entity', 'Details'],
-                rows.map(
-                  (event) =>
-                    `<tr><td>${formatTime(event.ts)}</td><td>${escape(event.actor_name)}</td><td>${escape(event.action)}</td><td>${escape(event.entity)}</td><td>${escape(event.detail)}</td></tr>`,
-                ),
-              )
-            : movementTable(state, rows)
+          audit ? auditView(rows) : movementTable(state, rows)
         }${pager(state.pageIndex, !!data?.nextCursor)}</section>`
       );
     }
@@ -461,7 +478,7 @@ export function workspaceView(state, page) {
       <button class="btn" id="refresh" aria-label="Refresh" title="Refresh">${icon('refresh')}</button>
       <div class="person"><i>${eInitial(s.user.name)}</i><div><b>${escape(s.user.name)}</b><small>${escape(s.user.role)}</small></div></div>
       <button class="btn" id="logout" aria-label="Sign out" title="Sign out">${icon('logout')}<span>Sign out</span></button>
-    </header><div class="content">${pageContent(s, page)}</div></main></div>`;
+    </header><div class="content" data-view="${page}">${pageContent(s, page)}</div></main></div>`;
 }
 const eInitial = (name) => escape(name.slice(0, 1).toUpperCase());
 

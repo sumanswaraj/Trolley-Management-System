@@ -69,6 +69,8 @@ export async function accountService(repository, initialAdminPassword) {
       const password = passwordValue(input.password);
       if (password.length < 12 || !USER_ROLES.includes(input.role))
         fail(400, 'Use a 12-character password and a valid role');
+      if (input.role === 'Admin' && input.confirmAdmin !== true)
+        fail(400, 'Confirm administrator access before creating this account');
       const secret = createPassword(password);
       await repository.transaction(async () => {
         await repository.insertUser(username, name, input.role, secret.salt, secret.hash);

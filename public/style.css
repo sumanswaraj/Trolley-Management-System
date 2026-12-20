@@ -760,8 +760,43 @@ label.check {
   border-top: 3px solid;
   border-radius: 8px;
   background: #e8eef6;
-  min-height: 160px;
+  margin: 0;
   padding: 12px;
+}
+.lane-title {
+  color: inherit;
+  cursor: pointer;
+  font-size: 13px;
+  flex-wrap: nowrap;
+}
+.lane-title span {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.lane-title::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+  flex: none;
+  margin: 0 4px;
+}
+.lane[open] > .lane-title::after {
+  transform: rotate(45deg);
+}
+.lane-title::-webkit-details-marker {
+  display: none;
+}
+.pending-tone {
+  color: #ad5b10;
+}
+.outside-tone {
+  color: #117887;
+}
+.verify-tone {
+  color: #a3306c;
 }
 .lane-more {
   margin: 10px 0 0;
@@ -1042,6 +1077,17 @@ fieldset label:last-child input:checked + span {
   text-align: center;
   margin: 16px auto;
 }
+.bar-chart button {
+  display: block;
+  flex: 1;
+  font-size: 12px;
+  font-weight: 400;
+  padding: 8px 0;
+  border-radius: 8px;
+}
+.bar-chart button.highlight {
+  background: color-mix(in srgb, var(--blue) 12%, transparent);
+}
 .bar-chart svg {
   display: block;
   width: min(9vw, 72px);
@@ -1052,6 +1098,8 @@ fieldset label:last-child input:checked + span {
   font-size: 12px;
   justify-content: center;
   gap: 20px;
+  text-align: center;
+  min-height: 22px;
 }
 .area {
   grid-template-columns: 35% 1fr auto;
@@ -1305,5 +1353,146 @@ details form {
 @media (max-width: 550px) {
   #history-filter .import-columns {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.content h1:focus {
+  outline: none;
+}
+#draft-conflict,
+#admin-warning {
+  margin: 12px 0;
+  line-height: 1.5;
+}
+#draft-conflict .btn {
+  margin-top: 10px;
+}
+.audit-cards {
+  display: none;
+}
+@media (max-width: 1000px) {
+  .audit-list > .table {
+    display: none;
+  }
+  .audit-cards {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+  .audit-cards article {
+    padding: 14px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .audit-cards article:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+  .audit-cards article:first-child {
+    padding-top: 0;
+  }
+  .audit-cards h3 {
+    margin: 0 0 5px;
+    font-size: 15px;
+  }
+  .audit-cards time {
+    display: block;
+    color: var(--muted);
+    font-size: 13px;
+    margin: 4px 0;
+  }
+  .audit-cards details {
+    margin: 4px 0 0;
+  }
+  .audit-cards summary {
+    padding: 6px 0;
+  }
+  .audit-cards p {
+    font-size: 13px;
+  }
+}
+@media (min-width: 851px) and (max-width: 980px) {
+  .fleet-table :is(th, td) {
+    min-width: 0;
+    padding-inline: 5px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+@media (max-width: 520px) {
+  .accounts table,
+  .accounts tbody {
+    display: block;
+  }
+  .accounts thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .accounts tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+    align-items: center;
+    padding: 12px 0;
+    border-top: 1px solid var(--line);
+  }
+  .accounts td {
+    min-width: 0;
+    border: 0;
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+  .accounts td:first-child {
+    grid-column: 1/-1;
+    font-weight: 600;
+  }
+  .accounts td:nth-child(3) {
+    color: var(--muted);
+  }
+  .account-action {
+    grid-column: 2;
+    grid-row: 2/4;
+  }
+  .registered :is(td, th) {
+    min-width: 0;
+    padding-inline: 5px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .registered table {
+    table-layout: fixed;
+  }
+  .card form,
+  .card label,
+  .card input,
+  .card select {
+    min-width: 0;
+  }
+  input[type='datetime-local'] {
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 370px) {
+  .distribution {
+    flex-direction: column;
+  }
+  .distribution .ring {
+    width: 138px;
+  }
+  .distribution .legend {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 10px;
+  }
+  .legend button {
+    padding-inline: 1px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .bar-chart button {
+    font-size: 11px;
   }
 }

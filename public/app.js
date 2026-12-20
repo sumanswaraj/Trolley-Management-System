@@ -7,7 +7,8 @@ import {
 import { paginate } from './ui.js';
 import { prepareAssets, board, matches, checklist } from './operations.js';
 import { escapeHtml as escape } from './ui.js';
-let pinnedSlice = null;
+let departureDraft = null;
+const chartSelections = new Map();
 let pageIndex = 0,
   cursors = [],
   filters = {},
@@ -15,7 +16,7 @@ let pageIndex = 0,
   revision = null,
   returning = false;
 function resetPages() {
-  pinnedSlice = null;
+  chartSelections.clear();
   pageIndex = 0;
   cursors = [];
   filters = {};
@@ -57,6 +58,7 @@ function stopCamera() {
   if (stop) stop.hidden = true;
 }
 function showLogin() {
+  departureDraft = null;
   resetPages();
   generation++;
   selected = '';
@@ -66,60 +68,141 @@ function showLogin() {
   state = null;
   application.innerHTML = loginView();
 }
-function bindFleetChart(chart) {
-  const total = chart.querySelector('.ring strong');
-  const label = chart.querySelector('.ring span');
-  const count = total.textContent;
-  const keys = chart.querySelectorAll('.legend button');
-  const slices = chart.querySelectorAll('[data-slice]');
-  function display(index) {
-    const key = keys[index];
-    total.textContent = key?.querySelector('b').textContent ?? count;
-    label.textContent = key?.querySelector('span').textContent ?? 'Assets';
-    for (const slice of slices) {
-      slice.classList.toggle('highlight', slice.dataset.slice === index);
+function bindChart(chart, field, show) {
+  const items = Array.from(chart.querySelectorAll(`[data-${field}]`));
+  const pinned = () => chartSelections.get(field);
+  function display(value) {
+    for (const item of items) {
+      const id = item.dataset[field];
+      item.classList.toggle('highlight', id === value);
+      if (item.matches('button')) item.setAttribute('aria-pressed', String(id === pinned()));
     }
-    for (const button of keys)
-      button.setAttribute('aria-pressed', String(button.dataset.slice === pinnedSlice));
+    show(items.find((item) => item.matches('button') && item.dataset[field] === value));
   }
-  for (const slice of slices) {
-    const index = slice.dataset.slice;
-    slice.addEventListener('pointerenter', (event) => {
-      if (event.pointerType !== 'touch') display(index);
+  for (const item of items) {
+    const id = item.dataset[field];
+    item.addEventListener('pointerenter', (event) => {
+      if (event.pointerType !== 'touch') display(id);
     });
-    slice.addEventListener('pointerleave', () => display(pinnedSlice));
-    slice.addEventListener('focus', () => {
-      if (slice.matches(':focus-visible')) display(index);
+    item.addEventListener('pointerleave', () => display(pinned()));
+    item.addEventListener('focus', () => {
+      if (item.matches(':focus-visible')) display(id);
     });
-    slice.addEventListener('blur', () => display(pinnedSlice));
-    slice.addEventListener('click', () => {
-      pinnedSlice = pinnedSlice === index ? null : index;
-      display(pinnedSlice);
+    item.addEventListener('blur', () => display(pinned()));
+    item.addEventListener('click', () => {
+      if (pinned() === id) chartSelections.delete(field);
+      else chartSelections.set(field, id);
+      display(pinned());
     });
   }
   chart.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
-      pinnedSlice = null;
-      display(null);
+      chartSelections.delete(field);
+      display();
     }
   });
-  display(pinnedSlice);
+  display(pinned());
+}
+function bindOverview() {
+  const chart = application.querySelector('.distribution');
+  const total = chart.querySelector('.ring strong');
+  const label = chart.querySelector('.ring span');
+  const count = total.textContent;
+  bindChart(chart, 'slice', (key) => {
+    total.textContent = key?.querySelector('b').textContent ?? count;
+    label.textContent = key?.querySelector('span').textContent ?? 'Assets';
+  });
+  const bars = application.querySelector('.bar-chart');
+  const summary = bars.nextElementSibling;
+  const legend = Array.from(summary.children);
+  bindChart(bars, 'day', (key) => {
+    if (key) summary.textContent = key.getAttribute('aria-label');
+    else summary.replaceChildren(...legend);
+  });
+}
+function departureAsset(form) {
+  return state.trolleys.find((t) => t.id === form.elements.trolley.value.trim());
+}
+function saveDraft(form) {
+  const fields = Object.fromEntries(new FormData(form));
+  const trolley = fields.trolley.trim();
+  const original =
+    departureDraft?.trolley === trolley ? departureDraft.original : departureAsset(form);
+  departureDraft = {
+    fields,
+    trolley,
+    original,
+    revision,
+    returning,
+    requestKey: form.dataset.requestKey,
+    signature: form.dataset.signature,
+  };
+  document.getElementById('discard-draft').hidden = false;
+}
+function restoreDraft() {
+  const form = document.getElementById('move');
+  const draft = departureDraft;
+  for (const [name, value] of Object.entries(draft.fields)) {
+    const field = form.elements[name];
+    if (field.type === 'checkbox') field.checked = true;
+    else field.value = value;
+  }
+  if (draft.requestKey) {
+    form.dataset.requestKey = draft.requestKey;
+    form.dataset.signature = draft.signature;
+  }
+  revision = draft.revision;
+  returning = draft.returning;
+  document.getElementById('discard-draft').hidden = false;
+  updateLoad(false);
+}
+function reviewRequired(form, t) {
+  const panel = document.getElementById('draft-conflict');
+  const before = departureDraft?.original;
+  const changed =
+    before &&
+    departureDraft.trolley === form.elements.trolley.value.trim() &&
+    (before.version !== t?.version ||
+      before.stage !== t?.stage ||
+      before.location !== t?.location ||
+      before.qty !== t?.qty ||
+      before.product !== t?.product ||
+      before.batch !== t?.batch);
+  panel.hidden = !changed;
+  if (changed) {
+    const describe = (asset) =>
+      `${asset.area} · ${asset.stage} · ${asset.product || 'Empty'} ${asset.batch || ''} · ${asset.qty} / ${asset.capacity} ${asset.unit}`;
+    panel.querySelector('p').textContent = t
+      ? `${t.id} changed since you started. Your entries are still here. Review the current record before submitting. Previously ${describe(before)}. Now ${describe(t)}.`
+      : 'This asset is no longer available. Check the asset ID.';
+    panel.querySelector('button').hidden = !t;
+  }
+  return !!changed;
+}
+function discardDraft() {
+  if (departureDraft && !window.confirm('Discard the current departure draft?')) return false;
+  departureDraft = null;
+  revision = null;
+  returning = false;
+  return true;
 }
 function render() {
+  const previousPage = application.querySelector('.content')?.dataset.view;
+  const refreshFocused = document.activeElement?.id === 'refresh';
   stopCamera();
   state.selected = selected;
   state.readerSecret = readerSecret;
   const scroll = document.getElementById('navigation')?.scrollTop || 0;
   Object.assign(state, { pageIndex, filters, reportKind });
   application.innerHTML = workspaceView(state, currentPage);
-  const chart = application.querySelector('.distribution');
-  if (chart) bindFleetChart(chart);
+  if (currentPage === 'dashboard') bindOverview();
   document.getElementById('navigation').scrollTop = scroll;
   const theme = document.getElementById('theme');
   if (theme) theme.value = themeChoice;
   for (const select of application.querySelectorAll('#history-filter select'))
     select.value = filters[select.name] || '';
-  if (currentPage === 'movement' && selected) {
+  if (currentPage === 'movement' && departureDraft) restoreDraft();
+  else if (currentPage === 'movement' && selected) {
     document.getElementById('move').elements.trolley.value = selected;
     updateLoad(true);
     const fields = document.getElementById('move').elements;
@@ -139,10 +222,18 @@ function render() {
     if (filters.product) document.getElementById('search').value = filters.product;
     filterFleet();
   }
+  if (previousPage !== currentPage) {
+    const title = application.querySelector('.content h1');
+    if (title) {
+      title.tabIndex = -1;
+      title.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+  } else if (refreshFocused) document.getElementById('refresh')?.focus({ preventScroll: true });
   const nav = application.querySelector('nav [aria-current]');
   if (nav && innerWidth <= 850) nav.parentElement.scrollLeft = nav.offsetLeft - 12;
 }
-async function refresh() {
+async function refresh(background = false) {
   const request = ++generation;
   try {
     const updatedState = await api('state');
@@ -186,7 +277,15 @@ async function refresh() {
           }),
       );
     }
-    if (request !== generation) return;
+    if (request !== generation || (background && application.contains(document.activeElement)))
+      return;
+    if (state && state.user.id !== updatedState.user.id) {
+      departureDraft = null;
+      readerSecret = null;
+      selected = '';
+      resetPages();
+      currentPage = 'dashboard';
+    }
     state = updatedState;
     render();
   } catch (error) {
@@ -199,6 +298,7 @@ async function refresh() {
 async function submitMovement(form, input) {
   const trolley = state.trolleys.find((record) => record.id === input.trolley.trim());
   if (!trolley) throw new Error('Unknown trolley ID');
+  if (reviewRequired(form, trolley)) throw new Error('Review the updated asset before submitting.');
   const payload = {
     ...input,
     ...movementExtras(input),
@@ -212,7 +312,9 @@ async function submitMovement(form, input) {
     form.dataset.signature = signature;
     form.dataset.requestKey = crypto.randomUUID();
   }
+  saveDraft(form);
   const saved = await api('movements', { ...payload, key: form.dataset.requestKey });
+  departureDraft = null;
   resetPages();
   selected = trolley.id;
   currentPage =
@@ -252,6 +354,15 @@ application.addEventListener('submit', async (event) => {
   errorLabel.textContent = '';
   try {
     const input = Object.fromEntries(new FormData(form));
+    if (formId === 'users' && input.role === 'Admin') {
+      if (
+        !window.confirm(
+          `Grant administrator access to ${input.name} (${input.username})? They will be able to manage users, rules and reader credentials.`,
+        )
+      )
+        return;
+      input.confirmAdmin = true;
+    }
     if (formId === 'login') {
       await api('login', input);
       await refresh();
@@ -399,7 +510,7 @@ function previewRules(form, t) {
   const version = ++previewVersion;
   const message = document.getElementById('rule-preview');
   message.hidden = true;
-  if (!t || !form.checkValidity()) return;
+  if (!t || !form.checkValidity() || form.dataset.readonly) return;
   previewTimer = setTimeout(async () => {
     const input = Object.fromEntries(new FormData(form));
     try {
@@ -439,12 +550,16 @@ function updateLoad(fill) {
   const outside =
     state.locations.find((l) => l.id === fields.destination.value)?.external &&
     !state.locations.find((l) => l.id === t?.location)?.external;
-  document.getElementById('return-time').hidden = !outside;
-  if (!outside) fields.returnDue.value = '';
+  const invalidReturn = !outside && !!fields.returnDue.value;
+  document.getElementById('return-time').hidden = !outside && !invalidReturn;
+  fields.returnDue.setCustomValidity(
+    invalidReturn ? 'Clear the return time or choose an outside delivery.' : '',
+  );
   const info = document.getElementById('load-info');
   info.hidden = !t;
   fields.qty.removeAttribute('max');
-  form.querySelector('[type=submit]').disabled = false;
+  const conflict = reviewRequired(form, t);
+  form.querySelector('[type=submit]').disabled = conflict || !!form.dataset.readonly;
   if (!t) {
     previewRules(form, null);
     return;
@@ -459,9 +574,10 @@ function updateLoad(fill) {
     qty > t.capacity ? 'Over capacity' : qty > t.capacity * 0.9 ? 'Check the load is secure' : '';
   const ready = ['Available', 'In Use', 'Outside Plant'].includes(t.stage);
   fields.qty.max = t.capacity;
-  previewRules(form, t);
+  previewRules(form, conflict ? null : t);
   info.innerHTML = `<b>${escape(t.area)} · ${escape(t.stage)}</b><small>${qty} / ${t.capacity} ${escape(t.unit)} · ${Math.round((qty / t.capacity) * 100)}%</small><progress value="${Math.min(t.capacity, Math.max(0, qty))}" max="${t.capacity}"></progress><small>${warning}</small>`;
-  form.querySelector('[type=submit]').disabled = !ready || qty > t.capacity;
+  form.querySelector('[type=submit]').disabled =
+    !!form.dataset.readonly || conflict || !ready || qty > t.capacity;
 }
 function filterFleet() {
   const search = document.getElementById('search');
@@ -517,9 +633,14 @@ application.addEventListener('input', ({ target }) => {
     filterFleet();
   }
   if (target.closest('#import-map,#import-file')) invalidateMasterImport();
-  if (target.form?.getAttribute('id') === 'move') updateLoad(target.name === 'trolley');
+  if (target.form?.getAttribute('id') === 'move') {
+    updateLoad(target.name === 'trolley');
+    saveDraft(target.form);
+  }
 });
 application.addEventListener('change', ({ target }) => {
+  if (target.name === 'role' && target.closest('#users'))
+    document.getElementById('admin-warning').hidden = target.value !== 'Admin';
   if (target.id === 'theme') {
     themeChoice = target.value;
     applyTheme();
@@ -590,6 +711,7 @@ async function startCamera() {
       form.elements.qty.value = trolley.qty;
       form.elements.batch.value = trolley.batch || 'EMPTY';
       updateLoad(false);
+      saveDraft(form);
       status.textContent = `Scanned ${trolley.id}. Check the load and destination before recording departure.`;
       document.getElementById('stop-camera').hidden = true;
       return true;
@@ -611,9 +733,19 @@ async function startCamera() {
 
 application.addEventListener('click', async (event) => {
   const button = event.target.closest('button');
-  if (!button || mutationPending) return;
+  if (!button || mutationPending || (button.form && button.type === 'submit')) return;
   try {
-    if (button.dataset.directory) {
+    if (button.id === 'discard-draft') {
+      if (!discardDraft()) return;
+      selected = '';
+      render();
+      document.getElementById('move').elements.trolley.focus();
+    } else if (button.id === 'review-draft') {
+      const form = document.getElementById('move');
+      departureDraft.original = departureAsset(form);
+      updateLoad(false);
+      form.elements.destination.focus();
+    } else if (button.dataset.directory) {
       resetPages();
       filters =
         button.dataset.directory === 'locations'
@@ -651,6 +783,7 @@ application.addEventListener('click', async (event) => {
       }
       window.scrollTo(0, 0);
     } else if (button.dataset.trail || button.dataset.revise || button.dataset.return) {
+      if (!button.dataset.trail && !discardDraft()) return;
       const prior = state.historyPage?.items.find((m) => m.id === Number(button.dataset.revise));
       resetPages();
       selected = button.dataset.return || prior?.trolley || '';
@@ -719,6 +852,14 @@ application.addEventListener('click', async (event) => {
       await api('operations', { action: step, trolley: asset, job: Number(job) });
       await refresh();
     } else if (button.dataset.page) {
+      if (
+        button.dataset.page === 'movement' &&
+        button.dataset.asset &&
+        departureDraft &&
+        departureDraft.trolley !== button.dataset.asset &&
+        !discardDraft()
+      )
+        return;
       resetPages();
       selected = button.dataset.asset || '';
       window.scrollTo(0, 0);
@@ -823,7 +964,7 @@ setInterval(async () => {
   )
     return;
   try {
-    await refresh();
+    await refresh(true);
   } catch (error) {
     if (error.status !== 401) notify('Refresh failed. Displayed data may be out of date.');
   }

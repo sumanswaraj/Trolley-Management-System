@@ -247,6 +247,12 @@ test('sidebar stays pinned, history changes ten rows at a time and reports downl
   for await (const chunk of stream) csv += chunk;
   expect(csv.split('\r\n')).toHaveLength(13);
   await navigate(page, 'Reports', 'Operational reports');
+  await expect(
+    page.locator('.metric').filter({ hasText: 'Requested' }).locator('strong'),
+  ).toHaveText('12');
+  await expect(
+    page.locator('.metric').filter({ hasText: 'Received' }).locator('strong'),
+  ).toHaveText('12');
   await page.selectOption('#report-kind', 'history');
   await expect(
     page.locator('.card').filter({ hasText: 'Movement history · 12' }).locator('tbody tr'),
@@ -290,7 +296,7 @@ test('Kanban folds after four cards and still searches the whole column', async 
     await page.setViewportSize({ width, height: 840 });
     await expect(visible).toHaveCount(4);
     await expect(lane.locator('.row')).toContainText('5');
-    await expect(page.locator('.lane[aria-label="Available"] summary')).toHaveCount(0);
+    await expect(page.locator('.lane[aria-label="Available"] .lane-more')).toHaveCount(0);
     await lane.getByText('Show 1 more').click();
     await expect(visible).toHaveCount(5);
     await lane.getByText('Show less').click();
@@ -298,7 +304,7 @@ test('Kanban folds after four cards and still searches the whole column', async 
   }
   await page.locator('#search').fill('NEW-5');
   await expect(visible).toHaveCount(1);
-  await expect(lane.locator('summary')).toHaveCount(0);
+  await expect(lane.locator('.lane-more')).toHaveCount(0);
   await visible.click();
   await expect(page.getByRole('heading', { name: 'NEW-5' })).toBeVisible();
 });
@@ -344,4 +350,235 @@ test.describe('Overview fleet chart', () => {
     await page.touchscreen.tap(tx, ty);
     await expect(label).toHaveText('Assets');
   });
+});
+
+test('a role is required and Admin needs separate confirmation', async ({ page }) => {
+  await signIn(page);
+  await navigate(page, 'User management', 'User management');
+  const role = page.locator('#users [name=role]');
+  const button = page.locator('#users [type=submit]');
+  const fill = async (username) => {
+    await page.fill('#users [name=username]', username);
+    await page.fill('#users [name=name]', username);
+    await page.fill('#users [name=password]', 'example-secret-123');
+  };
+  await fill('line-worker');
+  await expect(role).toHaveValue('');
+  await button.click();
+  await expect(role).toBeFocused();
+  await role.selectOption('Operator');
+  await button.click();
+  await expect(page.locator('.accounts tr').filter({ hasText: 'line-worker' })).toContainText(
+    'Operator',
+  );
+  await expect(role).toHaveValue('');
+  await fill('second-admin');
+  await role.selectOption('Admin');
+  await expect(page.locator('#admin-warning')).toBeVisible();
+  page.once('dialog', (d) => d.dismiss());
+  await button.click();
+  await expect(page.locator('.accounts')).not.toContainText('second-admin');
+  const payload = {
+    username: 'second-admin',
+    name: 'Admin',
+    role: 'Admin',
+    password: 'example-secret-123',
+  };
+  expect((await application.request('users', payload, application.admin)).status).toBe(400);
+  page.once('dialog', (d) => d.accept());
+  await button.click();
+  await expect(page.locator('.accounts')).toContainText('second-admin');
+  await expect(role).toHaveValue('');
+});
+
+async function fillDeparture(page) {
+  const form = page.locator('#move');
+  await form.locator('[name=trolley]').fill('TR-001');
+  await form.locator('[name=destination]').selectOption('LINE');
+  await form.locator('[name=product]').selectOption('P1');
+  await form.locator('[name=batch]').fill('TEST123');
+  await form.locator('[name=qty]').fill('24');
+  await form.locator('[name=expected]').fill('2035-01-02T12:00');
+  await form.locator('[name=movement_type]').selectOption('Issue');
+  await form.locator('[name=remarks]').fill('Line 2');
+}
+test('refresh keeps every departure field and requires review of a changed asset', async ({
+  page,
+}) => {
+  await signIn(page, 'operator');
+  const link = page.locator('nav [data-page=movement]');
+  await link.press('Enter');
+  await expect(page.locator('h1')).toBeFocused();
+  await expect(page.locator('h1')).toHaveText('Move or scan a trolley');
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.content :focus')).toHaveCount(1);
+  await fillDeparture(page);
+  await page.selectOption('#move [name=destination]', 'OUT');
+  await page.fill('[name=returnDue]', '2035-01-03T14:00');
+  await page.check('[name=completed]');
+  await page.fill('[name=exceptionReason]', 'Review test');
+  const fields = () => page.locator('#move').evaluate((f) => Object.fromEntries(new FormData(f)));
+  const before = await fields();
+  const refresh = async () => {
+    const old = await page.locator('#move').elementHandle();
+    await page.click('#refresh');
+    await old.waitForElementState('hidden');
+    expect(await fields()).toEqual(before);
+  };
+  await refresh();
+  await page.click('.tabs [data-page=inbound]');
+  await expect(page.locator('#move')).toHaveCount(0);
+  await page.click('.tabs [data-page=movement]');
+  expect(await fields()).toEqual(before);
+  const edit = await application.request(
+    'masters/edit',
+    { trolley: 'TR-001', version: 1, type: 'Component', capacity: 90 },
+    application.admin,
+  );
+  expect(edit.status).toBe(200);
+  await refresh();
+  await expect(page.locator('#draft-conflict')).toBeVisible();
+  await expect(page.locator('#move [type=submit]')).toBeDisabled();
+  await page.click('#review-draft');
+  await expect(page.locator('#move [type=submit]')).toBeEnabled();
+  expect(await fields()).toEqual(before);
+  page.once('dialog', (d) => d.accept());
+  await page.click('#discard-draft');
+  await expect(page.locator('#move [name=batch]')).toHaveValue('EMPTY');
+});
+test('lost movement response retries with the same key', async ({ page }) => {
+  await signIn(page, 'operator');
+  await navigate(page, 'Move / scan', 'Move or scan a trolley');
+  await fillDeparture(page);
+  const keys = [];
+  await page.route('**/api/movements', async (route) => {
+    keys.push(route.request().postDataJSON().key);
+    if (keys.length === 1) {
+      await route.fetch();
+      await route.abort('connectionreset');
+    } else await route.continue();
+  });
+  await page.click('#move [type=submit]');
+  await expect(page.locator('#move .error')).not.toBeEmpty();
+  await page.click('#move [type=submit]');
+  await expect(page.getByText('Confirm arrival', { exact: true })).toBeVisible();
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).toBe(keys[1]);
+  expect(await application.repository.recentMovements()).toHaveLength(1);
+});
+test('supervisor audit cards keep the actor, action and time together on phones', async ({
+  page,
+}) => {
+  await signIn(page, 'supervisor');
+  await navigate(page, 'Audit trail', 'Audit trail');
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 840 });
+    const card = page.locator('.audit-cards article').first();
+    await expect(card.locator('time')).toBeVisible();
+    await expect(card.locator('h3')).toBeVisible();
+    await expect(card).toContainText('supervisor');
+    await card.locator('summary').click();
+    await expect(card.locator('p')).toBeVisible();
+    expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await card.locator('summary').click();
+  }
+});
+test('report date inputs retain both local endpoints across recalculation', async ({ page }) => {
+  await signIn(page);
+  await navigate(page, 'Reports', 'Operational reports');
+  const from = page.locator('#report-filter [name=from]'),
+    to = page.locator('#report-filter [name=to]');
+  await from.fill('2026-01-01T12:00');
+  for (const end of ['2026-01-02T12:00', '2026-01-03T12:00']) {
+    await to.fill(end);
+    const old = await page.locator('#report-filter').elementHandle();
+    await page.click('#report-filter [type=submit]');
+    await old.waitForElementState('hidden');
+    await expect(from).toHaveValue('2026-01-01T12:00');
+    await expect(to).toHaveValue(end);
+    const params = new URLSearchParams(
+      await page.locator('[data-download]').first().getAttribute('data-download'),
+    );
+    const times = await page.evaluate(
+      ([a, b]) => [Date.parse(a), Date.parse(b)],
+      ['2026-01-01T12:00', end],
+    );
+    expect([Number(params.get('from')), Number(params.get('to'))]).toEqual(times);
+  }
+});
+
+test('all nine Kanban columns collapse independently and fold cards above four', async ({
+  page,
+}) => {
+  const statuses = [
+    'Available',
+    'Pending',
+    'In Transit',
+    'In Use',
+    'Outside Plant',
+    'Hold',
+    'Maintenance',
+    'Verify',
+    'Inactive',
+  ];
+  await page.route('**/api/state', async (route) => {
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    const json = await response.json();
+    json.trolleys = statuses.flatMap((status, i) =>
+      Array.from({ length: 6 }, (_, n) => ({
+        ...json.trolleys[0],
+        id: 'asset-' + i + '-' + n,
+        status,
+      })),
+    );
+    json.activeMovements = json.trolleys
+      .filter((t) => ['Pending', 'In Transit'].includes(t.status))
+      .map((t, i) => ({
+        id: i + 1,
+        trolley: t.id,
+        source: t.location,
+        destination: 'LINE',
+        state: t.status,
+        expected: Date.now() + 3600000,
+      }));
+    await route.fulfill({ response, json });
+  });
+  await signIn(page);
+  await expect(page.locator('.legend button')).toHaveCount(9);
+  for (const key of await page.locator('.legend button').all()) {
+    await key.hover();
+    await expect(page.locator('.ring strong')).toHaveText('6');
+    await expect(page.locator('.ring span')).toHaveText(await key.locator('span').textContent());
+  }
+  await navigate(page, 'Kanban board', 'Kanban board');
+  const lanes = page.locator('.lane');
+  await expect(lanes).toHaveCount(9);
+  for (const lane of await lanes.all()) {
+    const cards = lane.locator('.ticket:visible');
+    await expect(cards).toHaveCount(4);
+    await lane.locator('.lane-title').click();
+    await expect(cards).toHaveCount(0);
+    await expect(page.locator('.ticket:visible')).toHaveCount(32);
+    await lane.locator('.lane-title').click();
+    await lane.getByText('Show 2 more').click();
+    await expect(cards).toHaveCount(6);
+    await lane.getByText('Show less').click();
+    await expect(cards).toHaveCount(4);
+  }
+});
+test('each movement day reveals all three counts and can be pinned', async ({ page }) => {
+  await signIn(page);
+  const days = page.locator('.bar-chart button');
+  const output = page.locator('.bar-chart + [role=status]');
+  await expect(days).toHaveCount(7);
+  for (const day of await days.all()) {
+    await day.hover();
+    await expect(output).toHaveText(await day.getAttribute('aria-label'));
+  }
+  await days.last().click();
+  await page.mouse.move(1, 1);
+  await expect(output).toHaveText(await days.last().getAttribute('aria-label'));
+  await days.last().press('Escape');
+  await expect(output.locator('b')).toHaveCount(3);
 });

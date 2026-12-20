@@ -10,7 +10,7 @@ POST routes accept JSON up to 32 KiB. The manager-only import endpoint accepts u
 | /api/me                    | GET    | Current authenticated user                                                                                                                   |
 | /api/state                 | GET    | Plant masters/fleet, all open movements, recent history and permitted audit snapshot                                                         |
 | /api/users                 | GET    | Admin: metadata only, no password fields                                                                                                     |
-| /api/users                 | POST   | Admin: username, name, password (12+ characters), role                                                                                       |
+| /api/users                 | POST   | Admin supplies username, name, password (12+ characters) and a required role. Creating an Admin also requires confirmAdmin=true              |
 | /api/users/deactivate      | POST   | Admin: id; revoke sessions, retain history                                                                                                   |
 | /api/locations             | POST   | Admin/Supervisor: id, name, external boolean                                                                                                 |
 | /api/products              | POST   | Admin/Supervisor: id, name, category, unit (default pcs)                                                                                     |

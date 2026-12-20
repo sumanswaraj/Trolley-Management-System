@@ -79,6 +79,7 @@ script = script
     `
 application.innerHTML = workspaceView(state, currentPage);
 document.getElementById('logout').remove();
+document.getElementById('move')?.setAttribute('data-readonly','true');
 document.querySelectorAll('a[href^="/api/"]').forEach(link=>link.remove());
 document.querySelectorAll('button[type="submit"]:not(#lookup button),#start-camera,[data-follow],[data-download],[data-job],[data-action],[data-deactivate],[data-reader-rotate],[data-reader-disable],#unload').forEach(button=>{
   button.disabled=true;button.title='Use the ZIP for full testing';
