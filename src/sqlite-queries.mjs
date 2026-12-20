@@ -1,4 +1,4 @@
-function history(db, kind, { cursor, from, to, trolley, limit }) {
+function history(db, kind, { cursor, from, to, trolley, limit, filters = {} }) {
   const alias = kind === 'audit' ? 'a' : 'm';
   const timestamp = kind === 'audit' ? 'ts' : 'created';
   const conditions = [];
@@ -19,6 +19,32 @@ function history(db, kind, { cursor, from, to, trolley, limit }) {
     conditions.push(`${alias}.${kind === 'audit' ? 'entity' : 'trolley'} = ?`);
     parameters.push(trolley);
   }
+  for (const field of kind === 'audit' ? ['action'] : ['state', 'product', 'movement_type']) {
+    if (filters[field]) {
+      conditions.push(`${alias}.${field} = ?`);
+      parameters.push(filters[field]);
+    }
+  }
+  if (kind !== 'audit' && Array.isArray(filters.destinations)) {
+    conditions.push('m.destination IN (SELECT value FROM json_each(?))');
+    parameters.push(JSON.stringify(filters.destinations));
+  }
+  if (kind !== 'audit' && filters.location) {
+    conditions.push('(m.source=? OR m.destination=?)');
+    parameters.push(filters.location, filters.location);
+  }
+  if (filters.operator) {
+    conditions.push('u.name = ?');
+    parameters.push(filters.operator);
+  }
+  if (filters.q) {
+    const fields =
+      kind === 'audit'
+        ? 'a.action,a.entity,a.detail,u.name'
+        : 'm.trolley,m.batch,m.product,m.remarks,m.decision_reason,m.source,m.destination,u.name';
+    conditions.push(`instr(lower(concat_ws(' ',${fields})),lower(?))>0`);
+    parameters.push(filters.q);
+  }
   const select =
     kind === 'audit'
       ? 'SELECT a.*, u.name AS actor_name FROM audit a JOIN users u ON a.actor = u.id'
@@ -33,6 +59,128 @@ function history(db, kind, { cursor, from, to, trolley, limit }) {
 export function sqliteQueries(db) {
   return {
     history: (...args) => history(db, ...args),
+    saveLocation: (id, v) =>
+      db.run(
+        'UPDATE locations SET name=?,area=?,minimum=?,bays=?,holding_minutes=? WHERE id=?',
+        v.name,
+        v.area,
+        v.minimum,
+        v.bays,
+        v.holding_minutes,
+        id,
+      ),
+    saveProduct: (id, v) =>
+      db.run(
+        'UPDATE products SET name=?,category=?,part_number=?,customer=?,packaging_qty=?,part_group=? WHERE id=?',
+        v.name,
+        v.category,
+        v.part_number,
+        v.customer,
+        v.packaging_qty,
+        v.part_group,
+        id,
+      ),
+    saveAsset: (id, v) =>
+      db.run(
+        'UPDATE trolleys SET type=?,capacity=?,active=?,version=version+1 WHERE id=?',
+        v.type,
+        v.capacity,
+        v.active,
+        id,
+      ),
+    saveAssetPhoto: (id, jpeg) =>
+      db.run(
+        'INSERT INTO trolley_photos(trolley,jpeg) VALUES (?,?) ON CONFLICT(trolley) DO UPDATE SET jpeg=excluded.jpeg',
+        id,
+        jpeg,
+      ),
+    assetPhoto: (id) => db.get('SELECT jpeg FROM trolley_photos WHERE trolley=?', id),
+    movementDetails: (id, v) =>
+      db.run(
+        'UPDATE movements SET return_due=?,movement_type=?,remarks=?,revision_of=? WHERE id=?',
+        v.return_due,
+        v.movement_type,
+        v.remarks,
+        v.revision_of,
+        id,
+      ),
+    revision: (id) => db.get('SELECT id FROM movements WHERE revision_of=?', id),
+    correction: (id) => db.run('UPDATE movements SET correction=1 WHERE id=?', id),
+    cycles: () => db.all('SELECT * FROM trolley_return_cycles ORDER BY movement_id DESC'),
+    receiptTimes: (from, to) =>
+      db.all(
+        'SELECT destination,received,expected FROM movements WHERE received BETWEEN ? AND ?',
+        from,
+        to,
+      ),
+    setDisposition: (id, disposition, status) =>
+      db.run(
+        'UPDATE trolleys SET disposition=?,status=?,version=version+1 WHERE id=?',
+        disposition,
+        status,
+        id,
+      ),
+    saveInspection: (v) =>
+      db.run(
+        'INSERT INTO load_inspections(trolley,version,product,batch,result,inspector,recorded) VALUES (?,?,?,?,?,?,?) ON CONFLICT(trolley,version) DO UPDATE SET result=excluded.result,inspector=excluded.inspector,recorded=excluded.recorded',
+        v.trolley,
+        v.version,
+        v.product,
+        v.batch,
+        v.result,
+        v.inspector,
+        v.recorded,
+      ),
+    loadInspections: () =>
+      db.all(
+        'SELECT i.* FROM load_inspections i JOIN trolleys t ON t.id=i.trolley AND i.version=t.version',
+      ),
+    lastArrivals: () =>
+      db.all(
+        "SELECT trolley,received,received_by,source AS last_source,u.name AS last_receiver FROM movements m JOIN users u ON u.id=received_by WHERE m.id IN (SELECT max(id) FROM movements WHERE state='Received' GROUP BY trolley)",
+      ),
+    incidents: () => db.all('SELECT * FROM incidents ORDER BY id DESC'),
+    incident: (id) => db.get('SELECT * FROM incidents WHERE id=?', id),
+    addIncident: (v) =>
+      db.run(
+        'INSERT INTO incidents(trolley,issue,priority,reporter,created,stage,updated,actor,note) VALUES (?,?,?,?,?,?,?,?,?)',
+        v.trolley,
+        v.issue,
+        v.priority,
+        v.reporter,
+        v.created,
+        v.stage,
+        v.updated,
+        v.actor,
+        v.note,
+      ),
+    editIncident: (id, v) =>
+      db.run(
+        'UPDATE incidents SET stage=?,actor=?,updated=?,note=?,version=version+1 WHERE id=?',
+        v.stage,
+        v.actor,
+        v.updated,
+        v.note,
+        id,
+      ),
+    notices: (id) =>
+      db.all('SELECT * FROM notices WHERE recipient=? ORDER BY id DESC LIMIT 100', id),
+    notify: (recipient, trolley, message, created) =>
+      db.run(
+        'INSERT INTO notices(recipient,trolley,message,created) VALUES(?,?,?,?)',
+        recipient,
+        trolley,
+        message,
+        created,
+      ),
+    readNotice: (recipient, id) =>
+      db.run('UPDATE notices SET seen=1 WHERE recipient=? AND id=?', recipient, id),
+    lastReminder: (recipient, trolley) =>
+      db.get(
+        'SELECT created FROM notices WHERE recipient=? AND trolley=? ORDER BY id DESC LIMIT 1',
+        recipient,
+        trolley,
+      ),
     firstUser: (...args) => db.get('SELECT id FROM users LIMIT 1', ...args),
     insertUser: (...args) =>
       db.run(

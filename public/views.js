@@ -1,3 +1,6 @@
+import { directory } from './insights.js';
+import { masterImportView } from './master-import.js';
+import { filters, reportsView, overdueView, alertsView, kinds, choices } from './insights.js';
 import {
   badge,
   prepareAssets,
@@ -23,6 +26,8 @@ import {
   optionsFor,
   form,
   dataTable,
+  paginate,
+  pager,
   pageTitle,
 } from './ui.js';
 
@@ -100,12 +105,12 @@ function movementTable(state, movements, mode = 'history') {
         movement.requested_by !== state.user.id
       ) {
         actions = `<button class="btn" data-action="approve" data-id="${movement.id}">Approve</button>
-        <button class="btn danger" data-action="reject" data-id="${movement.id}">Reject</button>`;
+        <button class="btn danger" data-action="reject" data-id="${movement.id}">Reject</button><button class="btn" data-action="correct" data-id="${movement.id}">Request correction</button>`;
       }
       return `<tr>
       <td><b>${escape(movement.trolley)}</b><div class="hint">${escape(productName(state, movement.product))} · ${movement.qty}</div></td>
       <td>${escape(locationName(state, movement.source))} → ${escape(locationName(state, movement.destination))}</td>
-      <td>${badge(movement.judgement || movement.state)}<small>${escape(movement.receipt_issue)} ${escape(movement.receipt_note)}</small>${movement.counted != null ? `<small>Counted: ${movement.counted}</small>` : ''}${movement.requires_quality ? '<div class="hint">Quality release required</div>' : ''}<div class="hint">${escape(JSON.parse(movement.policy_flags || '[]').join('; '))}</div>${movement.exception_reason ? `<div class="hint">Exception: ${escape(movement.exception_reason)}</div>` : ''}</td>
+      <td>${badge(movement.correction ? 'Correction' : movement.judgement || movement.state)}<small>${escape(movement.movement_type)} ${escape(movement.remarks)} ${escape(movement.decision_reason)}</small>${movement.revision_of ? '<small>Revision of #' + movement.revision_of + '</small>' : ''}${movement.correction && movement.requested_by === state.user.id ? `<button class="link" data-revise="${movement.id}">Revise request</button>` : ''}<small>${escape(movement.receipt_issue)} ${escape(movement.receipt_note)}</small>${movement.counted != null ? `<small>Counted: ${movement.counted}</small>` : ''}${movement.requires_quality ? '<div class="hint">Quality release required</div>' : ''}<div class="hint">${escape(JSON.parse(movement.policy_flags || '[]').join('; '))}</div>${movement.exception_reason ? `<div class="hint">Exception: ${escape(movement.exception_reason)}</div>` : ''}</td>
       <td>${formatTime(movement.created)}<div class="hint">${escape(movement.requester)}</div></td>
       <td>${mode === 'history' ? `${formatTime(movement.expected)}<small>${movement.received ? formatTime(movement.received) : ''}</small>` : `<div class="actions">${actions}</div>`}</td>
     </tr>`;
@@ -141,6 +146,9 @@ function movementView(state) {
               'min="0" step="any" value="0"',
             ) +
             inputField('Expected arrival / return', 'expected', 'datetime-local') +
+            '<label id="return-time" hidden>Expected return to plant (optional)<input type="datetime-local" name="returnDue"></label>' +
+            selectField('Movement type', 'movement_type', choices(kinds)) +
+            '<label>Remarks<input name="remarks" maxlength="500"></label><label class="check"><input name="completed" type="checkbox">Already received at destination</label>' +
             '<div id="rule-preview" role="status" hidden></div><label>Exception reason (only if policy mismatch)<input name="exceptionReason" maxlength="500" placeholder="Explain why an override is needed"></label>',
           'Record movement',
         )}
@@ -149,13 +157,13 @@ function movementView(state) {
         ${dataTable(
           ['Asset', 'Destination', 'Expected', 'Status'],
           state.movements
-            .slice(0, 8)
+            .slice(0, 10)
             .map(
               (m) =>
                 `<tr><td>${escape(m.trolley)}</td><td>${escape(locationName(state, m.destination))}</td><td>${formatTime(m.expected)}</td><td>${badge(m.judgement || m.state)}</td></tr>`,
             ),
         )}
-      </section></div>`;
+      <button class="link mt" data-page="history">View all movements</button></section></div>`;
 }
 
 function registerView(state) {
@@ -196,19 +204,25 @@ function mastersView(state) {
     return (
       title + '<div class="callout">A supervisor or administrator can configure the plant.</div>'
     );
-  return `${title}<div class="grid">
+  return `${title}<div class="actions"><button class="btn" data-page="import">Upload a CSV</button></div><div class="grid mt">
     <section class="card"><h3>Location</h3>
       ${form(
         'locations',
         inputField('Location ID', 'id') +
           inputField('Name', 'name') +
           inputField('Minimum available assets', 'minimum', 'number', 'min="0" value="0"') +
+          selectField(
+            'Plant area',
+            'area',
+            choices(['Other', 'Production', 'Store', 'Assembly', 'Quality', 'FG Storage']),
+          ) +
+          '<label>Bay capacity<input type="number" min="1" name="bays"></label><label>Holding time (minutes)<input type="number" min="1" name="holding_minutes"></label>' +
           '<label class="check"><input name="external" type="checkbox">Outside plant</label>',
         'Add location',
       )}
     </section>
     <section class="card"><h3>Product</h3>
-      ${form('products', inputField('Product code', 'id') + inputField('Product name', 'name') + inputField('Category', 'category', 'text', 'value="Unspecified"') + inputField('Quantity unit', 'unit', 'text', 'value="pcs" maxlength="20"'), 'Add product')}
+      ${form('products', inputField('Product code', 'id') + inputField('Product name', 'name') + inputField('Category', 'category', 'text', 'value="Unspecified"') + inputField('Quantity unit', 'unit', 'text', 'value="pcs" maxlength="20"') + '<label>Part number<input name="part_number"></label><label>Part group<input name="part_group"></label><label>Customer<input name="customer"></label><label>Packaging quantity<input type="number" name="packaging_qty" min="0.001" step="any"></label>', 'Add product')}
     </section>
     <section class="card"><div class="row"><h3>Registered records</h3><button class="btn" data-page="register">Register asset</button></div>
       ${dataTable(
@@ -221,7 +235,8 @@ function mastersView(state) {
       ${dataTable(
         ['Product', 'Name'],
         state.products.map(
-          (product) => `<tr><td>${escape(product.id)}</td><td>${escape(product.name)}</td></tr>`,
+          (product) =>
+            `<tr><td>${escape(product.id)}</td><td>${escape(product.name)}<small>${escape([product.part_number, product.customer, product.part_group, product.packaging_qty].filter(Boolean).join(' · '))}</small></td></tr>`,
         ),
       )}
     </section>
@@ -244,7 +259,7 @@ function usersView(state) {
           selectField(
             'Role',
             'role',
-            ['Admin', 'Supervisor', 'Operator', 'Quality User', 'Store User']
+            ['Admin', 'Plant Manager', 'Supervisor', 'Operator', 'Quality User', 'Store User']
               .map((role) => `<option>${role}</option>`)
               .join(''),
           ),
@@ -298,35 +313,61 @@ function pageContent(state, page) {
         (page === 'movement' ? movementView(state) : inbound(state))
       );
 
-    case 'approvals':
-      return `${pageTitle('Approval queue', 'An independent authorized approver reviews outside, quality and exception requests.')}
-      <section class="card">${movementTable(
-        state,
-        openMovements(state).filter((movement) => movement.state === 'Pending'),
-        'approve',
-      )}</section>`;
+    case 'locations':
+    case 'products':
+      return directory(state, page);
+    case 'import':
+      return masterImportView(state);
+    case 'overdue':
+      return overdueView(state);
+    case 'alerts':
+      return alertsView(state);
+    case 'analytics':
+      return reportsView(state, true);
+    case 'approvals': {
+      const queue = openMovements(state)
+        .filter((m) => m.state === 'Pending')
+        .sort(
+          (a, b) => Number(b.trolley === state.selected) - Number(a.trolley === state.selected),
+        );
+      const { items, controls } = paginate(state, queue);
+      return (
+        pageTitle(
+          'Approval queue',
+          'An independent approver reviews outside, quality and exception requests.',
+        ) + `<section class="card">${movementTable(state, items, 'approve')}${controls}</section>`
+      );
+    }
     case 'history':
-      return `${pageTitle('Movement history', 'Review departures and receipts.')}
-      <button class="btn" data-export="movements">Export CSV</button>
-      <section class="card">${movementTable(state, state.historyPage?.items || state.movements)}</section>
-      ${state.historyPage?.nextCursor ? '<button class="btn mt" data-more="history">Load older movements</button>' : ''}`;
-    case 'audit':
-      return `${pageTitle('Audit trail', 'Review changes made by plant users.')}
-      <section class="card">${dataTable(
-        ['Time', 'User', 'Action', 'Entity', 'Details'],
-        (state.auditPage?.items || state.audit).map(
-          (event) => `<tr>
-        <td>${formatTime(event.ts)}</td><td>${escape(event.actor_name)}</td><td>${escape(event.action)}</td>
-        <td>${escape(event.entity)}</td><td>${escape(event.detail)}</td>
-      </tr>`,
-        ),
-      )}</section>${state.auditPage?.nextCursor ? '<button class="btn mt" data-more="audit">Load older audit events</button>' : ''}`;
+    case 'audit': {
+      const audit = page === 'audit';
+      const data = state[page + 'Page'];
+      const rows = (data?.items || (audit ? state.audit : state.movements)).slice(0, 10);
+      return (
+        pageTitle(
+          audit ? 'Audit trail' : 'Movement history',
+          audit ? 'Review changes made by plant users.' : 'Review departures and receipts.',
+        ) +
+        filters(state, audit) +
+        `<section class="card mt">${
+          audit
+            ? dataTable(
+                ['Time', 'User', 'Action', 'Entity', 'Details'],
+                rows.map(
+                  (event) =>
+                    `<tr><td>${formatTime(event.ts)}</td><td>${escape(event.actor_name)}</td><td>${escape(event.action)}</td><td>${escape(event.entity)}</td><td>${escape(event.detail)}</td></tr>`,
+                ),
+              )
+            : movementTable(state, rows)
+        }${pager(state.pageIndex, !!data?.nextCursor)}</section>`
+      );
+    }
     case 'policies':
       return policyView(state);
     case 'readers':
       return readerView(state, state.readerSecret);
     case 'reports':
-      return reportsView(state) + pmReport(state);
+      return reportsView(state) + (state.reportKind === 'pm' ? pmReport(state) : '');
     case 'masters':
       return mastersView(state);
     case 'users':
@@ -334,7 +375,7 @@ function pageContent(state, page) {
         ? usersView(state)
         : '<p>Administrator access required.</p>';
     default:
-      return dashboardView(state);
+      return dashboard(state);
   }
 }
 
@@ -350,6 +391,10 @@ export function workspaceView(state, page) {
         ['dashboard', 'Overview'],
         ['kanban', 'Kanban board'],
         ['fleet', 'Trolley fleet'],
+        ['locations', 'Locations', 'masters'],
+        ['products', 'Products and materials', 'trolley'],
+        ['overdue', 'Overdue assets', 'clock'],
+        ['alerts', 'Alerts', 'approvals', (s.notices || []).filter((n) => !n.seen).length],
       ],
     ],
     [
@@ -373,6 +418,7 @@ export function workspaceView(state, page) {
       [
         ['history', 'Movement history'],
         ['reports', 'Reports'],
+        ['analytics', 'Analytics', 'reports'],
       ],
     ],
     [
@@ -381,6 +427,7 @@ export function workspaceView(state, page) {
         ? [
             ['register', 'Add trolley / bin', 'trolley'],
             ['masters', 'Plant setup'],
+            ['import', 'Bulk upload', 'upload'],
             ['policies', 'Plant rules'],
             ...(admin
               ? [
@@ -406,7 +453,9 @@ export function workspaceView(state, page) {
               .join('')}`
           : '',
       )
-      .join('')}</nav></aside>
+      .join(
+        '',
+      )}<label class="theme">Theme<select id="theme"><option value="auto">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label></nav></aside>
     <main><header>
       <div class="quick">${icon('search')}<input type="search" id="quick" aria-label="Find an asset" placeholder="Search ID, product, batch…"><div id="results" hidden></div></div>
       <button class="btn" id="refresh" aria-label="Refresh" title="Refresh">${icon('refresh')}</button>
@@ -425,38 +474,4 @@ function canApprove(state, movement) {
   return movement.requires_quality
     ? user.role === 'Admin' || (!flags.length && !external && user.role === 'Quality User')
     : canManagePlant(user);
-}
-
-function reportsView(state) {
-  const report = state.report;
-  return `${pageTitle('Operational reports', 'Calculated from recorded movements; the daily buckets use UTC.')}
-    <section class="card">
-      ${form('report-filter', inputField('From (local time)', 'from', 'datetime-local') + inputField('To (local time)', 'to', 'datetime-local'), 'Calculate report')}
-      ${
-        report
-          ? `<div class="cards">
-        ${[
-          ['Requested', report.totals.requested],
-          ['Received', report.totals.received || 0],
-          ['Rejected', report.totals.rejected || 0],
-          [
-            'Mean request-to-receipt (hours)',
-            report.totals.mean_receipt_ms === null
-              ? '—'
-              : (report.totals.mean_receipt_ms / 3600000).toFixed(2),
-          ],
-        ]
-          .map(
-            ([title, value]) =>
-              `<div class="card metric"><span>${title}</span><strong>${value}</strong></div>`,
-          )
-          .join('')}
-      </div><p class="hint">${formatTime(report.from)} to ${formatTime(report.to)}. The mean includes time waiting for approval.</p>
-      ${dataTable(
-        ['Day (UTC)', 'Requested movements'],
-        report.daily.map((day) => `<tr><td>${escape(day.day)}</td><td>${day.count}</td></tr>`),
-      )}`
-          : ''
-      }
-    </section>`;
 }

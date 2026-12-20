@@ -1,0 +1,3 @@
+Trolley ID,Trolley type,Capacity,Capacity unit,Location ID
+BIN-001,Bin,30,pcs,Stores
+TR-001,Trolley,100,pcs,STORE

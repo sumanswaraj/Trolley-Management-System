@@ -18,6 +18,10 @@ const indexes = {
   allowed_routes: [{ source: 1, destination: 1, category: 1 }],
   trolley_categories: [{ trolley_type: 1, category: 1 }],
   user_locations: [{ user_id: 1, location: 1 }],
+  incidents: [{ id: 1 }],
+  notices: [{ id: 1 }],
+  load_inspections: [{ trolley: 1, version: 1 }],
+  trolley_photos: [{ trolley: 1 }],
   plant_settings: [{ id: 1 }],
 };
 const openStates = ['Pending', 'In Transit'];
@@ -216,7 +220,7 @@ function mongoRepository(client, db, collection) {
       closed: null,
       reopens: 0,
     });
-  const history = (kind, { cursor, from, to, trolley, limit }) => {
+  const history = (kind, { cursor, from, to, trolley, limit, filters = {} }) => {
     const audit = kind === 'audit';
     const filter = {};
     if (cursor) filter.id = { $lt: cursor };
@@ -226,14 +230,148 @@ function mongoRepository(client, db, collection) {
         ...(to ? { $lte: to } : {}),
       };
     if (trolley) filter[audit ? 'entity' : 'trolley'] = trolley;
+    for (const field of audit ? ['action'] : ['state', 'product', 'movement_type'])
+      if (filters[field]) filter[field] = filters[field];
+    if (!audit && Array.isArray(filters.destinations))
+      filter.destination = { $in: filters.destinations };
+    if (!audit && filters.location)
+      filter.$or = [{ source: filters.location }, { destination: filters.location }];
+    const extra = [];
+    if (filters.operator)
+      extra.push({ $match: { [audit ? 'actor_name' : 'requester']: filters.operator } });
+    if (filters.q) {
+      const fields = audit
+        ? ['action', 'entity', 'detail', 'actor_name']
+        : [
+            'trolley',
+            'batch',
+            'product',
+            'remarks',
+            'decision_reason',
+            'source',
+            'destination',
+            'requester',
+          ];
+      extra.push({
+        $match: {
+          $expr: {
+            $gte: [
+              {
+                $indexOfCP: [
+                  {
+                    $toLower: {
+                      $concat: fields.flatMap((k, i) => [
+                        ...(i ? [' '] : []),
+                        { $ifNull: ['$' + k, ''] },
+                      ]),
+                    },
+                  },
+                  { $literal: filters.q.toLowerCase() },
+                ],
+              },
+              0,
+            ],
+          },
+        },
+      });
+    }
     return aggregate(audit ? 'audit' : 'movements', [
       { $match: filter },
       { $sort: { id: -1 } },
-      { $limit: limit + 1 },
+      ...(!extra.length ? [{ $limit: limit + 1 }] : []),
       ...joinName(audit ? 'actor' : 'requested_by', audit ? 'actor_name' : 'requester'),
+      ...extra,
+      ...(extra.length ? [{ $limit: limit + 1 }] : []),
     ]);
   };
   return {
+    saveLocation: (id, v) => update('locations', id, v),
+    saveProduct: (id, v) => update('products', id, v),
+    saveAsset: modifyAsset,
+    saveAssetPhoto: (trolley, jpeg) => upsert('trolley_photos', { trolley }, { jpeg }),
+    assetPhoto: (trolley) => one('trolley_photos', { trolley }),
+    movementDetails: (id, v) => update('movements', id, v),
+    revision: (revision_of) => one('movements', { revision_of }),
+    correction: (id) => update('movements', id, { correction: 1 }),
+    async cycles() {
+      const departures = await all(
+        'movements',
+        { id: -1 },
+        { return_due: { $gt: 0 }, state: { $in: ['In Transit', 'Received'] } },
+      );
+      if (!departures.length) return [];
+      const internal = await all('locations', { id: 1 }, { external: 0 }, { id: 1 });
+      const arrivals = await all(
+        'movements',
+        { id: 1 },
+        {
+          state: 'Received',
+          destination: { $in: internal.map((l) => l.id) },
+          id: { $gt: departures.at(-1).id },
+        },
+        { id: 1, trolley: 1, received: 1, destination: 1 },
+      );
+      const byAsset = new Map();
+      let index = arrivals.length;
+      return departures.map((m) => {
+        while (index && arrivals[index - 1].id > m.id) {
+          const a = arrivals[--index];
+          byAsset.set(a.trolley, a);
+        }
+        const a = byAsset.get(m.trolley);
+        return {
+          movement_id: m.id,
+          trolley: m.trolley,
+          customer_location: m.destination,
+          requested_by: m.requested_by,
+          return_due: m.return_due,
+          returned_at: a?.received ?? null,
+          return_location: a?.destination ?? null,
+        };
+      });
+    },
+    receiptTimes: (from, to) =>
+      all(
+        'movements',
+        { received: 1 },
+        { received: { $gte: from, $lte: to } },
+        { destination: 1, received: 1, expected: 1 },
+      ),
+    setDisposition: (id, disposition, status) => modifyAsset(id, { disposition, status }),
+    saveInspection: (v) =>
+      upsert('load_inspections', { trolley: v.trolley, version: v.version }, v),
+    loadInspections: () =>
+      aggregate('load_inspections', [
+        { $sort: { version: -1 } },
+        { $group: { _id: '$trolley', data: { $first: '$$ROOT' } } },
+        { $replaceWith: '$data' },
+      ]),
+    lastArrivals: () =>
+      aggregate('movements', [
+        { $match: { state: 'Received' } },
+        { $sort: { id: -1 } },
+        {
+          $group: {
+            _id: '$trolley',
+            trolley: { $first: '$trolley' },
+            received: { $first: '$received' },
+            received_by: { $first: '$received_by' },
+            last_source: { $first: '$source' },
+          },
+        },
+        ...joinName('received_by', 'last_receiver'),
+      ]),
+    incidents: () => all('incidents', { id: -1 }),
+    incident: (id) => one('incidents', { id }),
+    addIncident: (v) => numbered('incidents', { ...v, version: 1 }),
+    editIncident: (id, v) => update('incidents', id, v, { version: 1 }),
+    notices: (recipient) => all('notices', { id: -1 }, { recipient }, undefined, 100),
+    notify: (recipient, trolley, message, created) =>
+      numbered('notices', { recipient, trolley, message, created, seen: 0 }),
+    readNotice: (recipient, id) =>
+      collection('notices').updateOne({ recipient, id }, { $set: { seen: 1 } }, options()),
+    lastReminder: async (recipient, trolley) =>
+      (await all('notices', { id: -1 }, { recipient, trolley }, { created: 1 }, 1))[0],
     request,
     transaction: (action) => request(true, action),
     close: () => client.close(),

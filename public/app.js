@@ -1,5 +1,27 @@
+import {
+  clearMasterImport,
+  invalidateMasterImport,
+  submitMasterImport,
+  csvTemplate,
+} from './master-import.js';
+import { paginate } from './ui.js';
 import { prepareAssets, board, matches, checklist } from './operations.js';
 import { escapeHtml as escape } from './ui.js';
+let pageIndex = 0,
+  cursors = [],
+  filters = {},
+  reportKind = 'daily',
+  revision = null,
+  returning = false;
+function resetPages() {
+  pageIndex = 0;
+  cursors = [];
+  filters = {};
+  reportKind = 'daily';
+  revision = null;
+  returning = false;
+  clearMasterImport();
+}
 let selected = '';
 let generation = 0;
 import { QrScanner } from './scanner.js';
@@ -33,6 +55,7 @@ function stopCamera() {
   if (stop) stop.hidden = true;
 }
 function showLogin() {
+  resetPages();
   generation++;
   selected = '';
   currentPage = 'dashboard';
@@ -45,12 +68,34 @@ function render() {
   stopCamera();
   state.selected = selected;
   state.readerSecret = readerSecret;
+  const scroll = document.getElementById('navigation')?.scrollTop || 0;
+  Object.assign(state, { pageIndex, filters, reportKind });
   application.innerHTML = workspaceView(state, currentPage);
+  document.getElementById('navigation').scrollTop = scroll;
+  const theme = document.getElementById('theme');
+  if (theme) theme.value = themeChoice;
+  for (const select of application.querySelectorAll('#history-filter select'))
+    select.value = filters[select.name] || '';
   if (currentPage === 'movement' && selected) {
     document.getElementById('move').elements.trolley.value = selected;
     updateLoad(true);
+    const fields = document.getElementById('move').elements;
+    if (revision) {
+      for (const key of ['destination', 'product', 'batch', 'qty', 'movement_type', 'remarks'])
+        fields[key].value = revision[key] ?? (key === 'movement_type' ? 'Transfer' : '');
+      updateLoad(false);
+    }
+    if (returning) {
+      fields.destination.value = state.trolleys.find((t) => t.id === selected).home;
+      fields.movement_type.value = 'Return';
+      updateLoad(false);
+    }
   }
-  if (document.getElementById('search')) filterFleet();
+  if (document.getElementById('search')) {
+    if (filters.location) document.getElementById('area').value = filters.location;
+    if (filters.product) document.getElementById('search').value = filters.product;
+    filterFleet();
+  }
   const nav = application.querySelector('nav [aria-current]');
   if (nav && innerWidth <= 850) nav.parentElement.scrollLeft = nav.offsetLeft - 12;
 }
@@ -63,17 +108,41 @@ async function refresh() {
       updatedState.timeline = (
         await api('history?limit=5&trolley=' + encodeURIComponent(selected))
       ).items;
-    if (currentPage === 'reports') updatedState.pm = await api('reports/pm');
+    if (currentPage === 'scan' && selected)
+      updatedState.assetPhoto = await api('asset-photo?id=' + encodeURIComponent(selected));
+    if (currentPage === 'dashboard') updatedState.timings = await api('reports/summary');
+    if (currentPage === 'overdue' || currentPage === 'dashboard')
+      updatedState.deadlines = await api('deadlines');
     if (['users', 'policies'].includes(currentPage) && updatedState.user.role === 'Admin')
       updatedState.accounts = await api('users');
-    if (currentPage === 'policies' && ['Admin', 'Supervisor'].includes(updatedState.user.role))
+    if (
+      currentPage === 'policies' &&
+      ['Admin', 'Plant Manager', 'Supervisor'].includes(updatedState.user.role)
+    )
       updatedState.policy = await api('policies');
     if (currentPage === 'readers' && updatedState.user.role === 'Admin')
       updatedState.readerData = await api('readers');
-    if (currentPage === 'history') updatedState.historyPage = await api('history');
-    if (currentPage === 'audit' && ['Admin', 'Supervisor'].includes(updatedState.user.role))
-      updatedState.auditPage = await api('audit');
-    if (currentPage === 'reports') updatedState.report = await api('reports/summary');
+    if (['history', 'audit'].includes(currentPage)) {
+      const params = new URLSearchParams({ ...filters, limit: 10 });
+      if (cursors[pageIndex]) params.set('before', cursors[pageIndex]);
+      updatedState[currentPage + 'Page'] = await api(currentPage + '?' + params);
+    }
+    if (['analytics', 'reports'].includes(currentPage)) {
+      if (currentPage === 'analytics') reportKind = 'analytics';
+      updatedState.pm = await api('reports/pm?month=' + (filters.month || ''));
+      updatedState.report = await api('reports/summary?' + new URLSearchParams(filters));
+      const { from, to } = updatedState.report;
+      updatedState.reportData = await api(
+        'reports/data?' +
+          new URLSearchParams({
+            kind: reportKind,
+            from,
+            to,
+            movementType: filters.movementType || '',
+            month: updatedState.pm.month,
+          }),
+      );
+    }
     if (request !== generation) return;
     state = updatedState;
     render();
@@ -89,6 +158,7 @@ async function submitMovement(form, input) {
   if (!trolley) throw new Error('Unknown trolley ID');
   const payload = {
     ...input,
+    ...movementExtras(input),
     trolley: trolley.id,
     qty: Number(input.qty),
     version: trolley.version,
@@ -100,8 +170,10 @@ async function submitMovement(form, input) {
     form.dataset.requestKey = crypto.randomUUID();
   }
   const saved = await api('movements', { ...payload, key: form.dataset.requestKey });
+  resetPages();
   selected = trolley.id;
-  currentPage = saved.state === 'Pending' ? 'approvals' : 'inbound';
+  currentPage =
+    saved.state === 'Pending' ? 'approvals' : saved.state === 'Received' ? 'scan' : 'inbound';
 }
 
 async function photoData(file) {
@@ -142,21 +214,68 @@ application.addEventListener('submit', async (event) => {
       await refresh();
       return;
     }
-    if (formId === 'report-filter') {
-      state.report = await api(
-        `reports/summary?from=${new Date(input.from).getTime()}&to=${new Date(input.to).getTime()}`,
+    if (formId.startsWith('import-')) {
+      await submitMasterImport(formId, input);
+      if (formId === 'import-apply') await refresh();
+      else render();
+      document
+        .getElementById(formId === 'import-file' ? 'import-map' : 'import-review')
+        ?.scrollIntoView({ block: 'center' });
+      return;
+    }
+    if (['report-filter', 'history-filter', 'pm'].includes(formId)) {
+      const params = Object.fromEntries(Object.entries(input).filter(([, v]) => v));
+      for (const key of ['from', 'to'])
+        if (params[key]) params[key] = new Date(params[key]).getTime();
+      if (formId === 'report-filter') params.movementType = input.movementType;
+      const previous = filters;
+      filters = formId === 'history-filter' ? params : { ...filters, ...params };
+      pageIndex = 0;
+      cursors = [];
+      try {
+        await refresh();
+      } catch (error) {
+        filters = previous;
+        throw error;
+      }
+      return;
+    }
+    if (['inspections', 'service-status'].includes(formId)) {
+      await api(formId === 'inspections' ? 'inspections' : 'trolleys/status', {
+        ...input,
+        version: Number(input.version),
+      });
+      await refresh();
+      notify('Saved');
+      return;
+    }
+    if (formId === 'edit-asset') {
+      await api('masters/edit', {
+        ...input,
+        version: Number(input.version),
+        capacity: Number(input.capacity),
+        photo: await photoData(input.photo),
+        deactivate: !!input.deactivate,
+      });
+      await refresh();
+      notify('Asset saved');
+      return;
+    }
+    if (['raise', 'verify'].includes(formId)) {
+      const result = await api('follow-up', { action: formId, ...input });
+      await refresh();
+      notify(
+        formId === 'raise'
+          ? 'Alert raised'
+          : result.matched
+            ? 'Product and batch match'
+            : 'Mismatch sent for review',
       );
-      render();
       return;
     }
     if (formId === 'lookup') {
       selected = (await api('scan?code=' + encodeURIComponent(input.code.trim()))).id;
       await refresh();
-      return;
-    }
-    if (formId === 'pm') {
-      state.pm = await api('reports/pm?month=' + encodeURIComponent(input.month));
-      render();
       return;
     }
     if (formId === 'inspect' || formId === 'job' || formId === 'work') {
@@ -201,6 +320,8 @@ application.addEventListener('submit', async (event) => {
         input.minimum = Number(input.minimum);
         input.external = form.elements.external.checked;
       }
+      for (const field of ['bays', 'holding_minutes', 'packaging_qty'])
+        if (input[field]) input[field] = Number(input[field]);
       if (input.maxKg) input.maxKg = Number(input.maxKg);
       if (formId === 'trolleys') input.capacity = Number(input.capacity);
       if (input.days) input.days = Number(input.days);
@@ -221,6 +342,13 @@ application.addEventListener('submit', async (event) => {
   }
 });
 
+function movementExtras(input) {
+  return {
+    returnDue: input.returnDue ? new Date(input.returnDue).getTime() : null,
+    completed: !!input.completed,
+    revision: revision?.id,
+  };
+}
 let previewTimer;
 let previewVersion = 0;
 function previewRules(form, t) {
@@ -234,6 +362,7 @@ function previewRules(form, t) {
     try {
       const result = await api('movements/check', {
         ...input,
+        ...movementExtras(input),
         version: t.version,
         qty: Number(input.qty),
         expected: new Date(input.expected).getTime(),
@@ -264,6 +393,11 @@ function updateLoad(fill) {
   if (!form) return;
   const fields = form.elements;
   const t = state.trolleys.find((t) => t.id === fields.trolley.value.trim());
+  const outside =
+    state.locations.find((l) => l.id === fields.destination.value)?.external &&
+    !state.locations.find((l) => l.id === t?.location)?.external;
+  document.getElementById('return-time').hidden = !outside;
+  if (!outside) fields.returnDue.value = '';
   const info = document.getElementById('load-info');
   info.hidden = !t;
   fields.qty.removeAttribute('max');
@@ -291,17 +425,22 @@ function filterFleet() {
   if (!search) return;
   const area = document.getElementById('area').value;
   const type = document.getElementById('type').value;
+  const stage = document.getElementById('stage').value,
+    group = document.getElementById('group').value;
   const list = state.trolleys.filter(
     (t) =>
+      (!stage || t.stage === stage) &&
+      (!group || state.locations.find((l) => l.id === t.location)?.area === group) &&
       (!area || t.location === area) &&
       (!type || type === t.type) &&
       matches(state, t, search.value),
   );
   const target = document.getElementById('board') || document.getElementById('fleet');
+  const { items, controls } = paginate({ pageIndex }, list);
   target.innerHTML = list.length
     ? target.id === 'board'
       ? board(state, list)
-      : fleetTable(state, list)
+      : fleetTable(state, items) + controls
     : '<div class="empty">No matching assets</div>';
 }
 application.addEventListener('input', ({ target }) => {
@@ -330,10 +469,26 @@ application.addEventListener('input', ({ target }) => {
         )
         .join('') || '<p>No matching assets</p>';
   }
-  if (['area', 'type', 'search'].includes(target.id)) filterFleet();
+  if (['area', 'type', 'search', 'group', 'stage'].includes(target.id)) {
+    pageIndex = 0;
+    filterFleet();
+  }
+  if (target.closest('#import-map,#import-file')) invalidateMasterImport();
   if (target.form?.getAttribute('id') === 'move') updateLoad(target.name === 'trolley');
 });
 application.addEventListener('change', ({ target }) => {
+  if (target.id === 'theme') {
+    themeChoice = target.value;
+    applyTheme();
+    try {
+      localStorage.setItem('plant.theme', themeChoice);
+    } catch {}
+  }
+  if (target.id === 'report-kind') {
+    reportKind = target.value;
+    pageIndex = 0;
+    refresh().catch((error) => notify(error.message));
+  }
   if (target.name === 'judgement') {
     for (const key of ['note', 'issue', 'expected', 'spare']) {
       const field = target.form.elements[key];
@@ -360,49 +515,14 @@ application.addEventListener('keydown', (event) => {
   if (event.target.id === 'quick' && event.key === 'Enter')
     document.querySelector('#results:not([hidden]) button')?.click();
 });
-async function exportMovements() {
-  const fields = [
-    'id',
-    'trolley',
-    'source',
-    'destination',
-    'state',
-    'product',
-    'batch',
-    'qty',
-    'created',
-    'received',
-    'exception_reason',
-    'decision_reason',
-    'judgement',
-    'receipt_note',
-    'receipt_issue',
-    'counted',
-    'spare',
-  ];
-  const csvCell = (value) =>
-    '"' +
-    String(value ?? '')
-      .replace(/^[\s]*[=+@-]/, "'$&")
-      .replace(/"/g, '""') +
-    '"';
-  const rows = [fields.join(',')];
-  let cursor = null;
-  do {
-    const page = await api(`history?limit=100${cursor ? '&before=' + cursor : ''}`);
-    rows.push(
-      ...page.items.map((record) => fields.map((field) => csvCell(record[field])).join(',')),
-    );
-    cursor = page.nextCursor;
-  } while (cursor);
-  const url = URL.createObjectURL(new Blob([rows.join('\r\n')], { type: 'text/csv' }));
+function download(blob, name) {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'trolley-movements.csv';
+  link.download = name;
   link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
-
 async function startCamera() {
   const video = document.getElementById('scan-video');
   const status = document.getElementById('scan-status');
@@ -450,7 +570,72 @@ application.addEventListener('click', async (event) => {
   const button = event.target.closest('button');
   if (!button || mutationPending) return;
   try {
-    if (button.id === 'menu') {
+    if (button.dataset.directory) {
+      resetPages();
+      filters =
+        button.dataset.directory === 'locations'
+          ? { location: button.dataset.id }
+          : { product: button.dataset.id };
+      currentPage = 'fleet';
+      await refresh();
+      window.scrollTo(0, 0);
+    } else if (button.id === 'template') {
+      const kind = document.getElementById('import-file').elements.kind.value;
+      download(new Blob([csvTemplate(kind)], { type: 'text/csv' }), kind + '.csv');
+    } else if (button.dataset.download) {
+      setPending(true);
+      button.disabled = true;
+      const response = await fetch('/api/reports/data?' + button.dataset.download);
+      if (!response.ok) throw new Error((await response.json()).error);
+      download(await response.blob(), response.headers.get('Content-Disposition').split('"')[1]);
+    } else if (button.dataset.turn) {
+      const next = Number(button.dataset.turn);
+      if (['history', 'audit'].includes(currentPage)) {
+        setPending(true);
+        if (next > pageIndex) cursors[next] = state[currentPage + 'Page'].nextCursor;
+        const previous = pageIndex;
+        pageIndex = next;
+        try {
+          await refresh();
+        } catch (error) {
+          pageIndex = previous;
+          throw error;
+        }
+      } else {
+        pageIndex = next;
+        if (currentPage === 'fleet') filterFleet();
+        else render();
+      }
+      window.scrollTo(0, 0);
+    } else if (button.dataset.trail || button.dataset.revise || button.dataset.return) {
+      const prior = state.historyPage?.items.find((m) => m.id === Number(button.dataset.revise));
+      resetPages();
+      selected = button.dataset.return || prior?.trolley || '';
+      revision = prior;
+      returning = !!button.dataset.return;
+      currentPage = button.dataset.trail ? 'history' : 'movement';
+      if (button.dataset.trail) filters = { trolley: button.dataset.trail };
+      await refresh();
+      window.scrollTo(0, 0);
+    } else if (button.dataset.follow) {
+      const { follow: action, id, version, asset, reason } = button.dataset;
+      let note = '';
+      if (['resolve', 'reopen'].includes(action)) {
+        note = window.prompt('Record your decision');
+        if (!note) return;
+      }
+      setPending(true);
+      await api('follow-up', {
+        action,
+        id: Number(id),
+        version: Number(version),
+        note,
+        trolley: asset,
+        reason,
+      });
+      await refresh();
+      notify(action === 'remind' ? 'Reminder sent' : 'Updated');
+    } else if (button.id === 'menu') {
       const nav = document.getElementById('navigation');
       button.setAttribute('aria-expanded', String(nav.classList.toggle('expanded')));
     } else if (button.id === 'unload') {
@@ -491,6 +676,7 @@ application.addEventListener('click', async (event) => {
       await api('operations', { action: step, trolley: asset, job: Number(job) });
       await refresh();
     } else if (button.dataset.page) {
+      resetPages();
       selected = button.dataset.asset || '';
       window.scrollTo(0, 0);
       readerSecret = null;
@@ -506,12 +692,6 @@ application.addEventListener('click', async (event) => {
     } else if (button.id === 'stop-camera') stopCamera();
     else if (button.id === 'hide-secret') {
       readerSecret = null;
-      render();
-    } else if (button.dataset.more) {
-      setPending(true);
-      const key = button.dataset.more === 'history' ? 'historyPage' : 'auditPage';
-      const next = await api(`${button.dataset.more}?before=${state[key].nextCursor}`);
-      state[key] = { items: [...state[key].items, ...next.items], nextCursor: next.nextCursor };
       render();
     } else if (button.dataset.readerRotate || button.dataset.readerDisable) {
       setPending(true);
@@ -534,6 +714,10 @@ application.addEventListener('click', async (event) => {
         await api('users/deactivate', { id: Number(button.dataset.deactivate) });
       } else {
         let reason = '';
+        if (button.dataset.action === 'correct') {
+          reason = window.prompt('What needs correcting?');
+          if (!reason) return;
+        }
         const movement = (state.activeMovements || state.movements).find(
           (record) => record.id === Number(button.dataset.id),
         );
@@ -550,10 +734,6 @@ application.addEventListener('click', async (event) => {
       }
       notify('Record updated');
       await refresh();
-    } else if (button.dataset.export) {
-      setPending(true);
-      button.disabled = true;
-      await exportMovements();
     }
   } catch (error) {
     if (error.status === 401) showLogin();
@@ -564,6 +744,19 @@ application.addEventListener('click', async (event) => {
   }
 });
 
+let themeChoice = 'auto';
+try {
+  themeChoice = localStorage.getItem('plant.theme') || 'auto';
+} catch {}
+const dark = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  document.documentElement.classList.toggle(
+    'dark',
+    themeChoice === 'dark' || (themeChoice === 'auto' && dark.matches),
+  );
+}
+dark.addEventListener('change', applyTheme);
+applyTheme();
 refresh().catch((error) => {
   if (error.status === 401) showLogin();
   else {

@@ -7,7 +7,7 @@ mkdir -p "$out"
 build=$(mktemp -d "$root/dist/build.XXXXXXXX")
 trap 'rm -rf -- "$build"' EXIT
 mkdir -p "$build/Smart-Trolley/public"
-cp -r src migrations server.mjs package.json package-lock.json scripts/offline/{sample.mjs,offline.mjs,READ-ME.txt,Start-Windows.cmd} "$build/Smart-Trolley/"
+cp -r src sample-csv migrations server.mjs package.json package-lock.json scripts/offline/{sample.mjs,offline.mjs,READ-ME.txt,Start-Windows.cmd} "$build/Smart-Trolley/"
 cp public/*.js public/warehouse.svg public/index.html public/style.css "$build/Smart-Trolley/public/"
 sed -i 's/$/\r/' "$build/Smart-Trolley/Start-Windows.cmd"
 cp scripts/offline/preview.mjs "$build/"

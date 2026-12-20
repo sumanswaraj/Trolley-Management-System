@@ -1,6 +1,6 @@
 # API contract
 
-POST routes accept JSON up to 32 KiB. UI routes use an HttpOnly, SameSite=Strict session cookie; secure cookies are enabled for HTTPS deployments. Sessions expire after eight hours. Cross-origin browser mutations are rejected. Login uses salted scrypt hashes. Readers use a separate HMAC identity without UI sessions.
+POST routes accept JSON up to 32 KiB. The manager-only import endpoint accepts up to 1 MiB. UI routes use an HttpOnly, SameSite=Strict session cookie; secure cookies are enabled for HTTPS deployments. Sessions expire after eight hours. Cross-origin browser mutations are rejected. Login uses salted scrypt hashes. Readers use a separate HMAC identity without UI sessions.
 
 | Route                      | Method | Purpose / permission                                                                                                                         |
 | -------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -43,4 +43,24 @@ Mutations execute in transactions. Unique request keys deduplicate matching move
 
 Errors return error plus requestId with 400, 401, 403, 404, 409, 413, 415, 429 or 503 status as applicable. No operational-history deletion endpoint exists. SQL triggers protect history/request snapshots and audit rows; infrastructure owners can still modify database files.
 
-Current UI roles: Admin, Supervisor, Operator, Quality User, Store User. Location permissions restrict mutations; fleet visibility remains plant-wide. SSO, data visibility scopes and multi-stage approvals are not implemented.
+Current UI roles include Admin, Plant Manager, Supervisor, Operator, Quality User, Store User. Location permissions restrict mutations; fleet visibility remains plant-wide. SSO, data visibility scopes and multi-stage approvals are not implemented.
+
+## Plant operations
+
+Plant Managers share Supervisor permissions. The existing reader and user administration endpoints remain Admin only.
+
+| Route                       | Method | Purpose                                                                                                                                                                                                                                                                               |
+| --------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| /api/masters/import         | POST   | Managers preview or commit a batch of 1–500 rows. Supply kind (locations, products or trolleys), mode (create or upsert), rows with string field values and commit=false. For commit=true send the same input with the returned reviewToken. Check applied and counts for row errors. |
+| /api/masters/edit           | POST   | Managers edit type, capacity, active status or a JPEG photo with the current trolley version. Reactivation requires inspection.                                                                                                                                                       |
+| /api/asset-photo            | GET    | Fetch the asset photo by id.                                                                                                                                                                                                                                                          |
+| /api/trolleys/status        | POST   | Managers set a stationary asset to Maintenance, Operational or Inactive.                                                                                                                                                                                                              |
+| /api/products/details       | POST   | Managers update part and packaging metadata by id.                                                                                                                                                                                                                                    |
+| /api/locations/area         | POST   | Managers assign a plant area by id.                                                                                                                                                                                                                                                   |
+| /api/inspections            | POST   | Managers and Quality Users inspect a stationary product and batch at a specific asset version.                                                                                                                                                                                        |
+| /api/movements/{id}/correct | POST   | Independent approvers request correction with a reason. Resubmit with revision set to the original request ID.                                                                                                                                                                        |
+| /api/deadlines              | GET    | List arrival, holding and return deadlines.                                                                                                                                                                                                                                           |
+| /api/follow-up              | POST   | Raise an alert, verify a load or mark a personal notice read. Managers can send reminders. Managers and Quality Users can acknowledge, resolve or reopen alerts. A different reviewer must resolve a load mismatch.                                                                   |
+| /api/reports/data           | GET    | Supply kind and optional format (csv, xlsx or pdf). Omit format for JSON. Kinds include daily, history, exceptions, locations, products, utilization, returns, outside, overdue, pm and analytics.                                                                                    |
+
+History and movement downloads accept q, trolley, from, to, location, product, operator, state, movement_type and movementType (destination group). Audit accepts q, trolley (entity), operator, action, from and to. Report timestamps are UTC. The movement request accepts optional returnDue for a future external return, movement_type, remarks, revision and completed. Immediate receipt applies only to policy-compliant routes with both location permissions.

@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import QRCode from 'qrcode';
-import { fixture, prepare } from '../tests/helpers.mjs';
+import { fixture, prepare, movement } from '../tests/helpers.mjs';
 
 let application;
 test.beforeEach(async () => {
@@ -209,4 +209,66 @@ test('technician submits photo evidence and reporter verifies work', async ({ pa
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Accept', exact: true }).click();
   await expect(page.getByText('Closed', { exact: true })).toBeVisible();
+});
+
+test('sidebar stays pinned, history changes ten rows at a time and reports download', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 620 });
+  for (let i = 0; i < 12; i++) {
+    const response = await application.request(
+      'movements',
+      movement({
+        destination: i % 2 ? 'STORE' : 'LINE',
+        key: 'page-' + i,
+        version: 1 + i * 2,
+        completed: true,
+      }),
+      application.admin,
+    );
+    expect(response.status).toBe(201);
+  }
+  await signIn(page);
+  const top = await page.locator('aside .brand').boundingBox();
+  await page.locator('#navigation').evaluate((n) => {
+    n.scrollTop = n.scrollHeight;
+  });
+  expect((await page.locator('aside .brand').boundingBox()).y).toBe(top.y);
+  await navigate(page, 'Movement history', 'Movement history');
+  await expect(page.locator('tbody tr')).toHaveCount(10);
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.locator('tbody tr')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Previous', exact: true }).click();
+  await expect(page.locator('tbody tr')).toHaveCount(10);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  const stream = await (await download).createReadStream();
+  let csv = '';
+  for await (const chunk of stream) csv += chunk;
+  expect(csv.split('\r\n')).toHaveLength(13);
+  await navigate(page, 'Reports', 'Operational reports');
+  await page.selectOption('#report-kind', 'history');
+  await expect(
+    page.locator('.card').filter({ hasText: 'Movement history · 12' }).locator('tbody tr'),
+  ).toHaveCount(10);
+  const excel = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Excel', exact: true }).first().click();
+  expect((await excel).suggestedFilename()).toBe('movement-history.xlsx');
+});
+test('upload CSV through review and apply, without writing on preview', async ({ page }) => {
+  await signIn(page);
+  await navigate(page, 'Bulk upload', 'Bulk upload');
+  await page.locator('#import-file [name=kind]').selectOption('trolleys');
+  await page.setInputFiles('[name=csv]', {
+    name: 'assets.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('id,type,capacity,location,kind\r\nBIN-7,Bin,30,Store,Bin'),
+  });
+  await page.getByText('Load columns', { exact: true }).click();
+  await page.getByText('Preview import', { exact: true }).click();
+  await expect(page.locator('#import-review')).toContainText('1 new');
+  expect(await application.repository.trolley('BIN-7')).toBeFalsy();
+  await page.getByText('Apply import', { exact: true }).click();
+  await expect(page.locator('#import-review')).toContainText('Import applied');
+  expect((await application.repository.trolley('BIN-7')).kind).toBe('Bin');
 });

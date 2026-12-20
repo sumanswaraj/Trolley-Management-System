@@ -1,3 +1,4 @@
+import { assetTools, timingView, downloadButtons } from './insights.js';
 import {
   escapeHtml as e,
   icon,
@@ -9,6 +10,7 @@ import {
   selectField,
   optionsFor,
   dataTable,
+  paginate,
 } from './ui.js';
 
 const today = (ts) => ts && new Date(ts).toDateString() === new Date().toDateString();
@@ -86,7 +88,10 @@ export function dashboard(s) {
   const count = (name) => assets.filter((t) => t.stage === name).length;
   const active = assets.filter((t) => t.active !== 0);
   const checked = active.filter((t) => today(t.checked)).length;
-  const late = assets.filter((t) => t.move?.expected < Date.now());
+  const due = new Map(
+    (s.deadlines || []).filter((d) => d.due < Date.now()).map((d) => [d.trolley, d]),
+  );
+  const late = assets.filter((t) => due.has(t.id) || t.move?.expected < Date.now());
   const groups = [
     ['Available', count('Available'), 'green'],
     ['In use', count('In Use'), 'amber'],
@@ -110,13 +115,21 @@ export function dashboard(s) {
     available: assets.filter((t) => t.location === l.id && t.stage === 'Available').length,
   }));
   const alerts = [
+    ...(s.incidents || [])
+      .filter((i) => i.stage !== 'Resolved')
+      .map((i) => [i.priority, i.trolley, e(i.issue), 'alerts']),
     ...(s.limits?.transit_limit && count('In Transit') >= s.limits.transit_limit
       ? [['Limit', 'In transit', 'Confirm arrivals', 'inbound']]
       : []),
     ...areas
       .filter((l) => l.available < l.minimum)
       .map((l) => ['Low stock', l.name, l.available + ' of ' + l.minimum + ' available', 'fleet']),
-    ...late.map((t) => ['Overdue', t.id, route(s, t.move), 'scan']),
+    ...late.map((t) => [
+      'Overdue',
+      t.id,
+      t.move ? route(s, t.move) : e(due.get(t.id)?.reason),
+      'overdue',
+    ]),
     ...assets
       .filter((t) => t.stage === 'Pending' && !late.includes(t))
       .map((t) => ['Pending', t.id, route(s, t.move), 'approvals']),
@@ -143,13 +156,14 @@ export function dashboard(s) {
       .filter((j) => j.stage === 'Scheduled' && j.due < Date.now())
       .map((j) => ['Overdue', j.trolley, 'Preventive maintenance', 'maintenance']),
   ];
+  const page = paginate(s, alerts);
   return `<div class="heading"><div>${pageTitle('Plant overview', new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}</div>
     <button class="btn primary" data-page="scan">${icon('movement')} Scan asset</button></div>
     ${metrics([
       ['Total assets', assets.length, 'trolley', 'blue', 'fleet'],
       ['Available', count('Available'), 'check', 'green', 'kanban'],
       ['In transit', count('In Transit'), 'transit', 'blue', 'inbound'],
-      ['Overdue', late.length, 'clock', 'red', 'kanban'],
+      ['Overdue', late.length, 'clock', 'red', 'overdue'],
       ['Maintenance', groups[3][1], 'policies', 'purple', 'maintenance'],
     ])}
     ${!assets.length && canManagePlant(s.user) ? `<div class="callout">${s.locations.length ? go('register', 'Register your first trolley or bin') : go('masters', 'Add a location to get started')}</div>` : ''}
@@ -159,7 +173,14 @@ export function dashboard(s) {
         <div class="legend">${groups.map(([label, n, c]) => `<div><i class="${c}"></i>${label}<b>${n}</b></div>`).join('')}</div></div>
         <div class="row"><b>Daily checks</b><span>${checked} of ${active.length}</span></div><progress value="${checked}" max="${active.length || 1}"></progress>${go('checks', 'Open checklist')}
       </section>
-      <section class="card"><div class="row"><h3>Action centre</h3>${badge(alerts.length + ' open')}</div><div class="alert-list">${alerts.map(([stage, id, summary, page]) => `<button class="alert" data-page="${page}" data-asset="${['Limit', 'Low stock'].includes(stage) ? '' : e(id)}">${badge(stage)}<span><b>${e(id)}</b><small>${summary}</small></span>${icon('arrow')}</button>`).join('') || `<div class="empty green">${icon('check')}<p>No outstanding alerts</p></div>`}</div></section>
+      <section class="card"><div class="row"><h3>Action centre</h3>${badge(alerts.length + ' open')}</div><div class="alert-list">${
+        page.items
+          .map(
+            ([stage, id, summary, page]) =>
+              `<button class="alert" data-page="${page}" data-asset="${['Limit', 'Low stock'].includes(stage) ? '' : e(id)}">${badge(stage)}<span><b>${e(id)}</b><small>${summary}</small></span>${icon('arrow')}</button>`,
+          )
+          .join('') || `<div class="empty green">${icon('check')}<p>No outstanding alerts</p></div>`
+      }</div>${page.controls}</section>
       <section class="card"><div class="row"><h3>Availability by location</h3>${go('kanban', 'View board')}</div>
         <div class="area-list">${
           areas
@@ -169,7 +190,7 @@ export function dashboard(s) {
             })
             .join('') || '<div class="empty">No locations yet</div>'
         }</div></section>
-      <section class="card"><div class="row"><h3>Recent movements</h3>${go('history', 'View all')}</div>
+      <section class="card"><div class="row"><h3>Recent movements</h3>${go('history', 'View all')}</div>${timingView(s.timings)}
         ${
           s.movements
             .slice(0, 5)
@@ -232,6 +253,8 @@ export function board(s, assets) {
 export function fleetFilters(s) {
   return `<div class="filters"><input type="search" id="search" placeholder="Search ID, product or batch" aria-label="Search fleet">
   <select id="area" aria-label="Location"><option value="">All locations</option>${optionsFor(s.locations)}</select>
+  <select id="stage" aria-label="Asset status"><option value="">All statuses</option>${[...new Set(s.trolleys.map((t) => t.stage))].map((x) => `<option>${e(x)}</option>`).join('')}</select>
+  <select id="group" aria-label="Plant area"><option value="">All areas</option>${[...new Set(s.locations.map((l) => l.area).filter(Boolean))].map((x) => `<option>${e(x)}</option>`).join('')}</select>
   <select id="type" aria-label="Asset type"><option value="">All types</option>${[...new Set(s.trolleys.map((t) => t.type))].map((type) => `<option>${e(type)}</option>`).join('')}</select></div>`;
 }
 
@@ -254,7 +277,7 @@ export function scanView(s) {
     <p>Last check · ${t.checked ? e(t.inspection) + ' · ' + formatTime(t.checked) : 'Not checked'}</p>
     <div class="actions">${t.job ? go(t.job.kind === 'PM' ? 'maintenance' : 'jobs', 'Review job', t.id) : t.stage === 'Pending' ? go('approvals', 'Review approval', t.id) : t.move || t.stage === 'Hold' ? go('inbound', 'Review receipt', t.id) : go('checks', 'Inspect asset', t.id) + (t.active ? go('movement', 'Record departure', t.id) + go('jobs', 'Report defect', t.id) : '')}</div>
     ${t.stage === 'In Use' ? `<button class="btn mt" id="unload" data-version="${t.version}">Confirm unload</button>` : ''}
-    <p><a href="/api/trolleys/${encodeURIComponent(t.id)}/label" target="_blank" rel="noopener">Print QR label</a></p></section>`
+    <p><a href="/api/trolleys/${encodeURIComponent(t.id)}/label" target="_blank" rel="noopener">Print QR label</a></p>${assetTools(s, t)}</section>`
       : ''
   }</div>
     ${
@@ -378,6 +401,8 @@ export function pmReport(s) {
   if (!s.pm) return '';
   const { month, rows } = s.pm;
   return `<section class="card mt pm"><div class="row"><h3>Preventive maintenance · ${e(month)}</h3><button class="btn" id="print">Print / PDF</button></div>
+
+  ${downloadButtons({ kind: 'pm', month })}
   ${form('pm', inputField('Due month (UTC)', 'month', 'month', `value="${e(month)}"`), 'View report')}
   ${dataTable(
     ['Asset type', 'Planned', 'Done', 'Overdue', 'On time'],
@@ -393,9 +418,12 @@ export function inbound(s) {
     ...holds,
     ...(s.activeMovements || s.movements).filter((m) => m.state === 'In Transit'),
   ];
+  const { items, controls } = paginate(
+    s,
+    arrivals.sort((a, b) => Number(b.trolley === s.selected) - Number(a.trolley === s.selected)),
+  );
   return `<div class="grid">${
-    arrivals
-      .sort((a, b) => Number(b.trolley === s.selected) - Number(a.trolley === s.selected))
+    items
       .map((m) => {
         const held = m.judgement === 'Hold';
         const options = held
@@ -442,5 +470,5 @@ export function inbound(s) {
     }</section>`;
       })
       .join('') || '<div class="card empty">No arrivals waiting</div>'
-  }</div>`;
+  }</div>${controls}`;
 }

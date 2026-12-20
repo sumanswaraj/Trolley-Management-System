@@ -9,8 +9,7 @@ export async function requireReady(db, id) {
   if (await db.heldMovement(id)) fail(409, 'Quality release required');
 }
 
-async function savePhoto(db, user, job, phase, encoded) {
-  if (!encoded) return;
+export function validatePhoto(encoded) {
   if (typeof encoded !== 'string' || encoded.length > 27308) fail(400, 'Invalid photo');
   const data = Buffer.from(encoded, 'base64');
   if (
@@ -23,6 +22,11 @@ async function savePhoto(db, user, job, phase, encoded) {
     data.at(-1) !== 217
   )
     fail(400, 'Use a JPEG photo up to 20 KB');
+  return data;
+}
+async function savePhoto(db, user, job, phase, encoded) {
+  if (!encoded) return;
+  const data = validatePhoto(encoded);
   await db.insertPhoto(job, phase, data, user.id, Date.now());
 }
 export async function reportFault(db, user, id, issue, photo) {

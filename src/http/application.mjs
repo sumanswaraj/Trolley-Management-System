@@ -11,7 +11,10 @@ import { masterService } from '../services/masters.mjs';
 import { movementService } from '../services/movements.mjs';
 import { labelService } from '../services/labels.mjs';
 import { policyService } from '../services/policies.mjs';
-import { reportService } from '../services/reports.mjs';
+import { exportReport } from '../services/exports.mjs';
+import { followUp, deadlines } from '../services/follow-up.mjs';
+import { MANAGER_ROLES, requireRole } from '../security.mjs';
+import { reportService, reportData } from '../services/reports.mjs';
 import { readerService } from '../services/readers.mjs';
 import { operations } from '../services/operations.mjs';
 import { readJson } from './body.mjs';
@@ -20,6 +23,8 @@ const projectRoot = fileURLToPath(new URL('../../', import.meta.url));
 const STATIC_FILES = {
   '/': ['index.html', 'text/html'],
   '/app.js': ['app.js', 'text/javascript'],
+  '/master-import.js': ['master-import.js', 'text/javascript'],
+  '/insights.js': ['insights.js', 'text/javascript'],
   '/api.js': ['api.js', 'text/javascript'],
   '/ui.js': ['ui.js', 'text/javascript'],
   '/views.js': ['views.js', 'text/javascript'],
@@ -51,8 +56,8 @@ export async function createApp({
     await repository.close();
     throw error;
   }
-  const masters = masterService(repository);
   const policies = policyService(repository);
+  const masters = masterService(repository, policies);
   const movements = movementService(repository, policies);
   const plant = operations(repository, policies);
   const reports = reportService(repository);
@@ -127,7 +132,14 @@ export async function createApp({
       ) {
         fail(403, 'Cross-origin request blocked');
       }
-      const input = request.method === 'POST' ? await readJson(request) : {};
+      const bulk = pathname === '/api/masters/import' && request.method === 'POST';
+      if (bulk)
+        await repository.request(false, async () => {
+          const { user } = await accounts.authenticate(request.headers.cookie);
+          requireRole(user, MANAGER_ROLES);
+        });
+      const input =
+        request.method === 'POST' ? await readJson(request, bulk ? 1048576 : 32768) : {};
       const result = await repository.request(request.method === 'POST', async () => {
         const reply =
           (...args) =>
@@ -143,6 +155,43 @@ export async function createApp({
           return reply(201, await readers.ingest(request.headers, request.rawBody, input));
         }
         const { user, token } = await accounts.authenticate(request.headers.cookie);
+        if (
+          request.method === 'POST' &&
+          [
+            '/api/inspections',
+            '/api/trolleys/status',
+            '/api/locations/area',
+            '/api/products/details',
+          ].includes(pathname)
+        ) {
+          await masters.update(user, pathname.slice(5), input);
+          return reply(200, { ok: true });
+        }
+        if (bulk) return reply(200, await masters.import(user, input));
+        if (pathname === '/api/masters/edit' && request.method === 'POST') {
+          await masters.edit(user, input);
+          return reply(200, { ok: true });
+        }
+        if (pathname === '/api/asset-photo' && request.method === 'GET')
+          return reply(200, (await repository.assetPhoto(url.searchParams.get('id'))) || {});
+        if (pathname === '/api/follow-up' && request.method === 'POST')
+          return reply(200, (await followUp(repository, user, input)) ?? { ok: true });
+        if (pathname === '/api/deadlines' && request.method === 'GET')
+          return reply(200, await deadlines(repository));
+        if (pathname === '/api/reports/data' && request.method === 'GET') {
+          const report = await reportData(repository, plant, url.searchParams);
+          const format = url.searchParams.get('format');
+          if (!format) return reply(200, report);
+          return async () => {
+            const file = await exportReport(report, format);
+            response.writeHead(200, {
+              'Content-Type': file.type,
+              'Content-Disposition': 'attachment; filename="' + file.filename + '"',
+              'Cache-Control': 'no-store',
+            });
+            response.end(file.buffer);
+          };
+        }
         const labelRoute = pathname.match(/^\/api\/trolleys\/([^/]+)\/label$/);
         if (labelRoute && request.method === 'GET') {
           let id;
@@ -246,7 +295,7 @@ export async function createApp({
           return reply(201, await movements.request(user, input));
         }
         const actionRoute = pathname.match(
-          /^\/api\/movements\/(\d+)\/(approve|reject|receive|resolve)$/,
+          /^\/api\/movements\/(\d+)\/(approve|reject|correct|receive|resolve)$/,
         );
         if (actionRoute && request.method === 'POST') {
           return reply(
@@ -256,7 +305,7 @@ export async function createApp({
         }
         fail(404, 'API route not found');
       });
-      result();
+      await result();
     } catch (error) {
       const conflict = error.code === 11000 || /UNIQUE constraint/.test(error.message);
       const status = error instanceof AppError ? error.status : conflict ? 409 : 500;

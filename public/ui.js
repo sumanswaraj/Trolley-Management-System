@@ -13,7 +13,8 @@ export function escapeHtml(value) {
   );
 }
 export const formatTime = (timestamp) => new Date(timestamp).toLocaleString();
-export const canManagePlant = (user) => ['Admin', 'Supervisor'].includes(user.role);
+export const canManagePlant = (user) =>
+  ['Admin', 'Plant Manager', 'Supervisor'].includes(user.role);
 
 export function inputField(label, name, type = 'text', attributes = '') {
   return `<label>${label}<input name="${name}" type="${type}" required ${attributes}></label>`;
@@ -67,6 +68,7 @@ const paths = {
   arrow: 'M4 12h16m-6-6 6 6-6 6',
   check: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M8 12l3 3 5-6',
   transit: 'M2 7h15m-5-5 5 5-5 5m10 5H7m5-5-5 5 5 5',
+  upload: 'M12 16V3m-6 6 6-6 6 6M4 14v6h16v-6',
   clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l3 2',
   search: 'M17 10A7 7 0 1 1 3 10a7 7 0 1 1 14 0m-2 5 6 6',
   eye: 'M2 12q10-15 20 0-10 15-20 0M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
@@ -74,4 +76,16 @@ const paths = {
 };
 export function icon(name) {
   return `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`;
+}
+
+export function paginate(s, items) {
+  const page = Math.min(s.pageIndex || 0, Math.max(0, Math.ceil(items.length / 10) - 1));
+  return {
+    items: items.slice(page * 10, page * 10 + 10),
+    controls: pager(page, (page + 1) * 10 < items.length, items.length),
+  };
+}
+export function pager(page, more, total) {
+  if (!page && !more) return '';
+  return `<div class="pager"><span role="status">Page ${page + 1}${total ? ' of ' + Math.ceil(total / 10) + ' · ' + total + ' records' : ''}</span><div class="actions"><button class="btn" data-turn="${page - 1}" ${!page ? 'disabled' : ''}>Previous</button><button class="btn" data-turn="${page + 1}" ${!more ? 'disabled' : ''}>Next</button></div></div>`;
 }
