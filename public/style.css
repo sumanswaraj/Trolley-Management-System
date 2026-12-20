@@ -498,16 +498,37 @@ header {
   width: 47%;
   font-size: 13px;
 }
-.legend div {
+.ring [role='status'] {
+  pointer-events: none;
+  max-width: 65%;
+}
+.ring [data-slice] {
+  cursor: pointer;
+  pointer-events: stroke;
+}
+.ring .highlight {
+  stroke-width: 19;
+}
+.legend button {
   display: flex;
+  width: 100%;
   align-items: center;
   gap: 8px;
-  margin: 9px 0;
+  padding: 7px 5px;
+  margin: 1px 0;
+  border-radius: 6px;
+  font-weight: 400;
+  text-align: left;
+}
+.legend .highlight {
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+  font-weight: 600;
 }
 .legend b {
   margin-left: auto;
 }
 .legend i {
+  flex: none;
   background: currentColor;
   width: 9px;
   height: 9px;

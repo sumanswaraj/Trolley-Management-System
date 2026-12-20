@@ -302,3 +302,46 @@ test('Kanban folds after four cards and still searches the whole column', async 
   await visible.click();
   await expect(page.getByRole('heading', { name: 'NEW-5' })).toBeVisible();
 });
+
+test.describe('Overview fleet chart', () => {
+  test.use({ hasTouch: true });
+  test('shows counts on hover, selection, keyboard and touch', async ({ page }) => {
+    await signIn(page);
+    const ring = page.locator('.ring');
+    const label = ring.locator('span');
+    const value = ring.locator('strong');
+    const available = page.locator('.legend button').filter({ hasText: 'Available' });
+    const position = async () =>
+      ring.locator('svg [data-slice="0"]').evaluate((el) => {
+        const pt = el.getPointAtLength(el.getTotalLength() / 2).matrixTransform(el.getScreenCTM());
+        return [pt.x, pt.y];
+      });
+    const [x, y] = await position();
+    await page.mouse.move(x, y);
+    await expect(label).toHaveText('Available');
+    await page.mouse.move(1, 1);
+    await expect(label).toHaveText('Assets');
+    await page.mouse.click(x, y);
+    await page.mouse.move(1, 1);
+    await expect(label).toHaveText('Available');
+    await expect(available).toHaveAttribute('aria-pressed', 'true');
+    await page.mouse.click(x, y);
+    await expect(label).toHaveText('Assets');
+    await page.mouse.move(1, 1);
+    await available.focus();
+    await page.keyboard.press('Tab');
+    await expect(label).toHaveText('In use');
+    await expect(value).toHaveText('0');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    await expect(label).toHaveText('Assets');
+    await page.setViewportSize({ width: 390, height: 840 });
+    await ring.scrollIntoViewIfNeeded();
+    const [tx, ty] = await position();
+    await page.touchscreen.tap(tx, ty);
+    await expect(label).toHaveText('Available');
+    await expect(value).toHaveText('1');
+    await page.touchscreen.tap(tx, ty);
+    await expect(label).toHaveText('Assets');
+  });
+});

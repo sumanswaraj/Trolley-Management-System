@@ -30,6 +30,27 @@ try {
       await p.click('#login button[type=submit]');
     }
     await p.waitForSelector('h1:text("Plant overview")');
+    const chart = p.locator('.distribution');
+    for (const arc of await chart.locator('svg [data-slice]').all()) {
+      const { index, x, y } = await arc.evaluate((el) => {
+        const midpoint = el
+          .getPointAtLength(el.getTotalLength() / 2)
+          .matrixTransform(el.getScreenCTM());
+        return { index: el.dataset.slice, x: midpoint.x, y: midpoint.y };
+      });
+      const key = chart.locator('.legend button').nth(Number(index));
+      await p.mouse.move(x, y);
+      assert.equal(
+        await chart.locator('.ring strong').textContent(),
+        await key.locator('b').textContent(),
+      );
+      assert.equal(
+        await chart.locator('.ring span').textContent(),
+        await key.locator('span').textContent(),
+      );
+    }
+    await p.mouse.move(1, 1);
+    assert.equal(await chart.locator('.ring strong').textContent(), '24');
     await p.click('nav [data-page=kanban]');
     await p.waitForSelector('.ticket');
     assert.equal(await p.locator('.ticket').count(), 24);

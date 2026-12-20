@@ -100,14 +100,18 @@ export function dashboard(s) {
   ];
   groups.push(['Other', assets.length - groups.reduce((sum, g) => sum + g[1], 0), 'grey']);
   let offset = 0;
+  const point = (n) => {
+    const angle = (2 * Math.PI * n) / assets.length;
+    return `${60 + 50 * Math.cos(angle)} ${60 + 50 * Math.sin(angle)}`;
+  };
   const ring = groups
-    .map(([, n, c]) => {
-      const pct = (100 * n) / (assets.length || 1);
-      const arc = pct
-        ? `<circle class="${c}" cx="60" cy="60" r="50" pathLength="100" stroke="currentColor" stroke-dasharray="${pct} 100" stroke-dashoffset="-${offset}"/>`
-        : '';
-      offset += pct;
-      return arc;
+    .map(([, n, color], i) => {
+      if (!n) return '';
+      const attrs = `class="${color}" data-slice="${i}" stroke="currentColor"`;
+      if (n === assets.length) return `<circle ${attrs} cx="60" cy="60" r="50"/>`;
+      const start = point(offset);
+      offset += n;
+      return `<path ${attrs} d="M${start} A50 50 0 ${n > assets.length / 2 ? 1 : 0} 1 ${point(offset)}"/>`;
     })
     .join('');
   const areas = s.locations.map((l) => ({
@@ -168,9 +172,9 @@ export function dashboard(s) {
     ])}
     ${!assets.length && canManagePlant(s.user) ? `<div class="callout">${s.locations.length ? go('register', 'Register your first trolley or bin') : go('masters', 'Add a location to get started')}</div>` : ''}
     <div class="grid overview">
-      <section class="card"><h3>Fleet status</h3><div class="distribution">
-        <div class="ring"><svg viewBox="0 0 120 120" fill="none" stroke-width="15" aria-hidden="true"><circle cx="60" cy="60" r="50" stroke="#eef2f7"/>${ring}</svg><div><strong>${assets.length}</strong>Assets</div></div>
-        <div class="legend">${groups.map(([label, n, c]) => `<div><i class="${c}"></i>${label}<b>${n}</b></div>`).join('')}</div></div>
+      <section class="card"><h3>Fleet status</h3><div class="distribution" role="group" aria-label="Fleet status">
+        <div class="ring"><svg viewBox="0 0 120 120" fill="none" stroke-width="15" aria-hidden="true"><circle cx="60" cy="60" r="50" stroke="#eef2f7"/>${ring}</svg><div role="status" aria-atomic="true"><strong>${assets.length}</strong><span>Assets</span></div></div>
+        <div class="legend">${groups.map(([label, n, c], i) => `<button type="button" data-slice="${i}" aria-pressed="false"><i class="${c}"></i><span>${label}</span><b>${n}</b></button>`).join('')}</div></div>
         <div class="row"><b>Daily checks</b><span>${checked} of ${active.length}</span></div><progress value="${checked}" max="${active.length || 1}"></progress>${go('checks', 'Open checklist')}
       </section>
       <section class="card"><div class="row"><h3>Action centre</h3>${badge(alerts.length + ' open')}</div><div class="alert-list">${

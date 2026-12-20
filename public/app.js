@@ -7,6 +7,7 @@ import {
 import { paginate } from './ui.js';
 import { prepareAssets, board, matches, checklist } from './operations.js';
 import { escapeHtml as escape } from './ui.js';
+let pinnedSlice = null;
 let pageIndex = 0,
   cursors = [],
   filters = {},
@@ -14,6 +15,7 @@ let pageIndex = 0,
   revision = null,
   returning = false;
 function resetPages() {
+  pinnedSlice = null;
   pageIndex = 0;
   cursors = [];
   filters = {};
@@ -64,6 +66,45 @@ function showLogin() {
   state = null;
   application.innerHTML = loginView();
 }
+function bindFleetChart(chart) {
+  const total = chart.querySelector('.ring strong');
+  const label = chart.querySelector('.ring span');
+  const count = total.textContent;
+  const keys = chart.querySelectorAll('.legend button');
+  const slices = chart.querySelectorAll('[data-slice]');
+  function display(index) {
+    const key = keys[index];
+    total.textContent = key?.querySelector('b').textContent ?? count;
+    label.textContent = key?.querySelector('span').textContent ?? 'Assets';
+    for (const slice of slices) {
+      slice.classList.toggle('highlight', slice.dataset.slice === index);
+    }
+    for (const button of keys)
+      button.setAttribute('aria-pressed', String(button.dataset.slice === pinnedSlice));
+  }
+  for (const slice of slices) {
+    const index = slice.dataset.slice;
+    slice.addEventListener('pointerenter', (event) => {
+      if (event.pointerType !== 'touch') display(index);
+    });
+    slice.addEventListener('pointerleave', () => display(pinnedSlice));
+    slice.addEventListener('focus', () => {
+      if (slice.matches(':focus-visible')) display(index);
+    });
+    slice.addEventListener('blur', () => display(pinnedSlice));
+    slice.addEventListener('click', () => {
+      pinnedSlice = pinnedSlice === index ? null : index;
+      display(pinnedSlice);
+    });
+  }
+  chart.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      pinnedSlice = null;
+      display(null);
+    }
+  });
+  display(pinnedSlice);
+}
 function render() {
   stopCamera();
   state.selected = selected;
@@ -71,6 +112,8 @@ function render() {
   const scroll = document.getElementById('navigation')?.scrollTop || 0;
   Object.assign(state, { pageIndex, filters, reportKind });
   application.innerHTML = workspaceView(state, currentPage);
+  const chart = application.querySelector('.distribution');
+  if (chart) bindFleetChart(chart);
   document.getElementById('navigation').scrollTop = scroll;
   const theme = document.getElementById('theme');
   if (theme) theme.value = themeChoice;
