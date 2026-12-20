@@ -13,6 +13,7 @@ import { labelService } from '../services/labels.mjs';
 import { policyService } from '../services/policies.mjs';
 import { reportService } from '../services/reports.mjs';
 import { readerService } from '../services/readers.mjs';
+import { operations } from '../services/operations.mjs';
 import { readJson } from './body.mjs';
 
 const projectRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -22,10 +23,12 @@ const STATIC_FILES = {
   '/api.js': ['api.js', 'text/javascript'],
   '/ui.js': ['ui.js', 'text/javascript'],
   '/views.js': ['views.js', 'text/javascript'],
+  '/operations.js': ['operations.js', 'text/javascript'],
   '/scanner.js': ['scanner.js', 'text/javascript'],
   '/policy-views.js': ['policy-views.js', 'text/javascript'],
   '/reader-views.js': ['reader-views.js', 'text/javascript'],
   '/style.css': ['style.css', 'text/css'],
+  '/warehouse.svg': ['warehouse.svg', 'image/svg+xml'],
 };
 
 export function createApp({
@@ -46,6 +49,7 @@ export function createApp({
   const masters = masterService(repository);
   const policies = policyService(repository);
   const movements = movementService(repository, policies);
+  const plant = operations(repository, policies);
   const reports = reportService(repository);
   const labels = labelService(repository);
   let readers;
@@ -99,7 +103,7 @@ export function createApp({
         const content = readFileSync(join(projectRoot, 'public', file[0]));
         response.setHeader(
           'Content-Security-Policy',
-          "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+          "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'",
         );
         response.writeHead(200, { 'Content-Type': file[1], 'Cache-Control': 'no-cache' });
         return response.end(content);
@@ -113,8 +117,8 @@ export function createApp({
       const expectedOrigin = `${secureCookie ? 'https' : 'http'}://${request.headers.host}`;
       if (
         request.method === 'POST' &&
-        request.headers.origin &&
-        request.headers.origin !== expectedOrigin
+        (request.headers['sec-fetch-site'] === 'cross-site' ||
+          (request.headers.origin !== undefined && request.headers.origin !== expectedOrigin))
       ) {
         fail(403, 'Cross-origin request blocked');
       }
@@ -147,6 +151,34 @@ export function createApp({
       }
       if (pathname === '/api/state' && request.method === 'GET')
         return send(200, masters.state(user));
+      const photo = pathname.match(/^\/api\/job-photos\/(\d+)$/);
+      if (photo && request.method === 'GET') {
+        const row = repository.get('SELECT photo FROM job_photos WHERE id=?', photo[1]);
+        if (!row) fail(404, 'Photo not found');
+        response.writeHead(200, {
+          'Content-Type': 'image/jpeg',
+          'Cache-Control': 'no-store',
+          'Content-Security-Policy': "default-src 'none'; sandbox",
+          'Cross-Origin-Resource-Policy': 'same-origin',
+        });
+        return response.end(row.photo);
+      }
+      if (pathname === '/api/operations' && request.method === 'POST') {
+        plant.save(user, input);
+        return send(200, { ok: true });
+      }
+      if (pathname === '/api/scan' && request.method === 'GET') {
+        const code = url.searchParams.get('code') || '';
+        const asset = repository.get(
+          'SELECT id FROM trolleys WHERE id=? UNION SELECT trolley AS id FROM trolley_tags WHERE tag=?',
+          code,
+          code,
+        );
+        if (!asset) fail(404, 'Unknown asset or tag');
+        return send(200, asset);
+      }
+      if (pathname === '/api/reports/pm' && request.method === 'GET')
+        return send(200, plant.report(url.searchParams));
       if (pathname === '/api/policies' && request.method === 'GET')
         return send(200, policies.describe(user));
       if (pathname === '/api/policies/settings' && request.method === 'POST') {
@@ -193,10 +225,14 @@ export function createApp({
         masters.create(user, masterRoute[1], input);
         return send(201, { ok: true });
       }
+      if (pathname === '/api/movements/check' && request.method === 'POST')
+        return send(200, movements.request(user, input, true));
       if (pathname === '/api/movements' && request.method === 'POST') {
         return send(201, movements.request(user, input));
       }
-      const actionRoute = pathname.match(/^\/api\/movements\/(\d+)\/(approve|reject|receive)$/);
+      const actionRoute = pathname.match(
+        /^\/api\/movements\/(\d+)\/(approve|reject|receive|resolve)$/,
+      );
       if (actionRoute && request.method === 'POST') {
         return send(200, movements.transition(user, Number(actionRoute[1]), actionRoute[2], input));
       }

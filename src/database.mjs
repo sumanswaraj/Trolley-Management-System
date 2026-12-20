@@ -8,8 +8,13 @@ const migrationsDirectory = fileURLToPath(new URL('../migrations/', import.meta.
 /** The repository owns SQL and transactions; services own business decisions. */
 export function openDatabase(filename) {
   if (filename !== ':memory:') mkdirSync(dirname(filename), { recursive: true });
-  const database = new DatabaseSync(filename);
-  database.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+  const database = new DatabaseSync(filename, {
+    allowExtension: false,
+    enableDoubleQuotedStringLiterals: false,
+  });
+  database.exec(
+    'PRAGMA trusted_schema = OFF; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;',
+  );
   database.exec(
     'CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)',
   );

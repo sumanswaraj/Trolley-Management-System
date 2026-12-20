@@ -1,0 +1,446 @@
+import {
+  escapeHtml as e,
+  icon,
+  canManagePlant,
+  formatTime,
+  pageTitle,
+  form,
+  inputField,
+  selectField,
+  optionsFor,
+  dataTable,
+} from './ui.js';
+
+const today = (ts) => ts && new Date(ts).toDateString() === new Date().toDateString();
+const tones = {
+  Available: 'green',
+  'In Use': 'amber',
+  'In Transit': 'blue',
+  'Outside Plant': 'purple',
+  Pending: 'amber',
+  Hold: 'red',
+  Maintenance: 'red',
+  Verify: 'purple',
+  Inactive: 'grey',
+  Received: 'green',
+  Rejected: 'red',
+  Overdue: 'red',
+  Closed: 'green',
+};
+export const badge = (value) => `<span class="badge ${tones[value] || 'blue'}">${e(value)}</span>`;
+const go = (page, label, id = '') =>
+  `<button class="link" data-page="${page}" data-asset="${e(id)}">${e(label)} ${icon('arrow')}</button>`;
+const assetLink = (id) =>
+  `<button class="link" data-page="scan" data-asset="${e(id)}">${e(id)}</button>`;
+const openJob = (j) => !['Scheduled', 'Closed'].includes(j.stage);
+const assetOptions = (s, assets = s.trolleys) =>
+  '<option value="">Choose asset</option>' +
+  assets
+    .map((t) => `<option ${t.id === s.selected ? 'selected' : ''}>${e(t.id)}</option>`)
+    .join('');
+const location = (s, id) => s.locations.find((l) => l.id === id)?.name || id;
+const route = (s, m) => e(location(s, m.source)) + ' → ' + e(location(s, m.destination));
+export function prepareAssets(s) {
+  const moves = new Map(
+    (s.activeMovements || s.movements)
+      .filter((m) => ['Pending', 'In Transit'].includes(m.state))
+      .map((m) => [m.trolley, m]),
+  );
+  const jobs = new Map((s.jobs || []).filter(openJob).map((j) => [j.trolley, j]));
+  const holds = new Set((s.holds || []).map((h) => h.trolley));
+  return s.trolleys.map((t) => {
+    const job = jobs.get(t.id),
+      move = moves.get(t.id);
+    const stage = job
+      ? job.stage === 'Verify'
+        ? 'Verify'
+        : 'Maintenance'
+      : holds.has(t.id)
+        ? 'Hold'
+        : t.active === 0
+          ? 'Inactive'
+          : move?.state || t.status;
+    return { ...t, stage, move, job, area: location(s, t.location) };
+  });
+}
+export function matches(s, t, q) {
+  return [
+    t.id,
+    t.kind,
+    t.type,
+    t.area,
+    t.stage,
+    t.batch,
+    t.product,
+    s.products.find((p) => p.id === t.product)?.name,
+  ]
+    .join(' ')
+    .toLowerCase()
+    .includes(q.trim().toLowerCase());
+}
+function metrics(items) {
+  return `<div class="cards">${items.map(([name, count, symbol, color, page]) => `<button class="card metric ${color}" data-page="${page}"><span>${name}</span><strong>${count}</strong><i>${icon(symbol)}</i></button>`).join('')}</div>`;
+}
+export function dashboard(s) {
+  const assets = s.trolleys;
+  const count = (name) => assets.filter((t) => t.stage === name).length;
+  const active = assets.filter((t) => t.active !== 0);
+  const checked = active.filter((t) => today(t.checked)).length;
+  const late = assets.filter((t) => t.move?.expected < Date.now());
+  const groups = [
+    ['Available', count('Available'), 'green'],
+    ['In use', count('In Use'), 'amber'],
+    ['In transit', count('In Transit'), 'blue'],
+    ['Maintenance', count('Maintenance') + count('Verify'), 'purple'],
+  ];
+  groups.push(['Other', assets.length - groups.reduce((sum, g) => sum + g[1], 0), 'grey']);
+  let offset = 0;
+  const ring = groups
+    .map(([, n, c]) => {
+      const pct = (100 * n) / (assets.length || 1);
+      const arc = pct
+        ? `<circle class="${c}" cx="60" cy="60" r="50" pathLength="100" stroke="currentColor" stroke-dasharray="${pct} 100" stroke-dashoffset="-${offset}"/>`
+        : '';
+      offset += pct;
+      return arc;
+    })
+    .join('');
+  const areas = s.locations.map((l) => ({
+    ...l,
+    available: assets.filter((t) => t.location === l.id && t.stage === 'Available').length,
+  }));
+  const alerts = [
+    ...(s.limits?.transit_limit && count('In Transit') >= s.limits.transit_limit
+      ? [['Limit', 'In transit', 'Confirm arrivals', 'inbound']]
+      : []),
+    ...areas
+      .filter((l) => l.available < l.minimum)
+      .map((l) => ['Low stock', l.name, l.available + ' of ' + l.minimum + ' available', 'fleet']),
+    ...late.map((t) => ['Overdue', t.id, route(s, t.move), 'scan']),
+    ...assets
+      .filter((t) => t.stage === 'Pending' && !late.includes(t))
+      .map((t) => ['Pending', t.id, route(s, t.move), 'approvals']),
+    ...assets
+      .filter((t) => t.inspection === 'Re-tag' && !t.job)
+      .map((t) => ['Re-tag', t.id, e(t.area), 'checks']),
+    ...assets
+      .filter(
+        (t) => t.job || t.stage === 'Hold' || (t.stage === 'Inactive' && canManagePlant(s.user)),
+      )
+      .map((t) => [
+        t.stage,
+        t.id,
+        e(t.job?.issue || t.area),
+        t.job
+          ? t.job.kind === 'PM'
+            ? 'maintenance'
+            : 'jobs'
+          : t.stage === 'Hold'
+            ? 'inbound'
+            : 'checks',
+      ]),
+    ...(s.jobs || [])
+      .filter((j) => j.stage === 'Scheduled' && j.due < Date.now())
+      .map((j) => ['Overdue', j.trolley, 'Preventive maintenance', 'maintenance']),
+  ];
+  return `<div class="heading"><div>${pageTitle('Plant overview', new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}</div>
+    <button class="btn primary" data-page="scan">${icon('movement')} Scan asset</button></div>
+    ${metrics([
+      ['Total assets', assets.length, 'trolley', 'blue', 'fleet'],
+      ['Available', count('Available'), 'check', 'green', 'kanban'],
+      ['In transit', count('In Transit'), 'transit', 'blue', 'inbound'],
+      ['Overdue', late.length, 'clock', 'red', 'kanban'],
+      ['Maintenance', groups[3][1], 'policies', 'purple', 'maintenance'],
+    ])}
+    ${!assets.length && canManagePlant(s.user) ? `<div class="callout">${s.locations.length ? go('register', 'Register your first trolley or bin') : go('masters', 'Add a location to get started')}</div>` : ''}
+    <div class="grid overview">
+      <section class="card"><h3>Fleet status</h3><div class="distribution">
+        <div class="ring"><svg viewBox="0 0 120 120" fill="none" stroke-width="15" aria-hidden="true"><circle cx="60" cy="60" r="50" stroke="#eef2f7"/>${ring}</svg><div><strong>${assets.length}</strong>Assets</div></div>
+        <div class="legend">${groups.map(([label, n, c]) => `<div><i class="${c}"></i>${label}<b>${n}</b></div>`).join('')}</div></div>
+        <div class="row"><b>Daily checks</b><span>${checked} of ${active.length}</span></div><progress value="${checked}" max="${active.length || 1}"></progress>${go('checks', 'Open checklist')}
+      </section>
+      <section class="card"><div class="row"><h3>Action centre</h3>${badge(alerts.length + ' open')}</div><div class="alert-list">${alerts.map(([stage, id, summary, page]) => `<button class="alert" data-page="${page}" data-asset="${['Limit', 'Low stock'].includes(stage) ? '' : e(id)}">${badge(stage)}<span><b>${e(id)}</b><small>${summary}</small></span>${icon('arrow')}</button>`).join('') || `<div class="empty green">${icon('check')}<p>No outstanding alerts</p></div>`}</div></section>
+      <section class="card"><div class="row"><h3>Availability by location</h3>${go('kanban', 'View board')}</div>
+        <div class="area-list">${
+          areas
+            .map((l) => {
+              const n = l.available;
+              return `<div class="area">${e(l.name)}<progress max="${l.minimum || Math.max(1, ...areas.map((a) => a.available))}" value="${n}"></progress><b>${n}${l.minimum ? '/' + l.minimum : ''}</b></div>`;
+            })
+            .join('') || '<div class="empty">No locations yet</div>'
+        }</div></section>
+      <section class="card"><div class="row"><h3>Recent movements</h3>${go('history', 'View all')}</div>
+        ${
+          s.movements
+            .slice(0, 5)
+            .map(
+              (m) =>
+                `<div class="row item"><div>${assetLink(m.trolley)}<small>${route(s, m)}</small></div>${badge(m.judgement || m.state)}</div>`,
+            )
+            .join('') || '<div class="empty">No movements yet</div>'
+        }</section>
+    </div>${performanceView(s.performance || [])}`;
+}
+function performanceView(days) {
+  const cols = Array.from({ length: 7 }, (_, i) => {
+    const day = new Date(Date.now() - (6 - i) * 86400000).toISOString().slice(0, 10);
+    return days.find((r) => r.day === day) || { day, requested: 0, received: 0, rejected: 0 };
+  });
+  const peak = Math.max(1, ...cols.map((d) => d.requested));
+  return `<section class="card mt"><div class="row"><h3>Movement performance</h3>${go('reports', 'View reports')}</div><p class="hint">Last 7 days by request date (UTC)</p>
+    <div class="bar-chart">${cols.map((d) => `<div><b>${d.requested}</b><svg viewBox="0 0 60 82" aria-label="${d.requested} requested, ${d.received} received, ${d.rejected} rejected">${['requested', 'received', 'rejected'].map((key, i) => `<rect rx="2" x="${i * 18 + 4}" y="${81 - (80 * d[key]) / peak}" height="${(80 * d[key]) / peak}" width="15" fill="${['#236cc5', '#10835e', '#c44135'][i]}"/>`).join('')}</svg>${d.day.slice(5)}</div>`).join('')}</div>
+    <div class="actions"><b class="blue">Requested</b><b class="green">Received</b><b class="red">Rejected</b></div></section>`;
+}
+
+export function board(s, assets) {
+  const lanes = [
+    'Available',
+    'Pending',
+    'In Transit',
+    'In Use',
+    'Outside Plant',
+    'Hold',
+    'Maintenance',
+    'Verify',
+    'Inactive',
+  ];
+  const limit = s.limits?.transit_limit;
+  const inTransit = s.trolleys.filter((t) => t.stage === 'In Transit').length;
+  return (
+    (limit
+      ? `<div class="callout limit">In transit · ${inTransit} / ${limit}${inTransit >= limit ? ' · Confirm arrivals before departing.' : ''}</div>`
+      : '') +
+    lanes
+      .map((stage) => {
+        const list = assets.filter((t) => t.stage === stage);
+        if (!list.length && !lanes.slice(0, 4).includes(stage)) return '';
+        return `<section class="lane ${tones[stage]}"><div class="row"><b>${stage === 'Verify' ? 'User acceptance' : stage}</b>${list.length}</div>
+    ${list
+      .map(
+        (
+          t,
+        ) => `<button class="card ticket" data-page="scan" data-asset="${e(t.id)}"><b>${e(t.id)}</b><small>${e(t.type)}</small>
+      ${t.move ? route(s, t.move) : e(t.area)}<small>${t.job ? e(t.job.issue) : t.qty ? e(t.batch) + ' · ' + t.qty + ' / ' + t.capacity : 'Empty'}</small>
+      ${t.move ? (t.move.expected < Date.now() ? badge('Overdue') : `<small>Due ${formatTime(t.move.expected)}</small>`) : ''}</button>`,
+      )
+      .join('')}</section>`;
+      })
+      .join('')
+  );
+}
+
+export function fleetFilters(s) {
+  return `<div class="filters"><input type="search" id="search" placeholder="Search ID, product or batch" aria-label="Search fleet">
+  <select id="area" aria-label="Location"><option value="">All locations</option>${optionsFor(s.locations)}</select>
+  <select id="type" aria-label="Asset type"><option value="">All types</option>${[...new Set(s.trolleys.map((t) => t.type))].map((type) => `<option>${e(type)}</option>`).join('')}</select></div>`;
+}
+
+export const camera = `<div class="actions"><button class="btn" id="start-camera">${icon('movement')} Scan with camera</button><button class="btn" id="stop-camera" hidden>Stop camera</button></div>
+  <video id="scan-video" class="scan-video" autoplay muted playsinline hidden></video><p id="scan-status" class="hint" role="status"></p>`;
+
+export function scanView(s) {
+  const t = s.trolleys.find((a) => a.id === s.selected);
+  return (
+    pageTitle('Scan trolley / bin', 'Use the camera, a tag reader or the permanent ID.') +
+    `<div class="grid"><section class="card">
+  ${form('lookup', inputField('Asset ID or tag', 'code', 'text', `autocomplete="off" value="${e(s.selected)}"`), 'Find asset')}${camera}</section>
+  ${
+    t
+      ? `<section class="card"><div class="row"><h3>${e(t.id)}</h3>${badge(t.stage)}</div>
+    <p>${e(t.kind)} · ${e(t.type)} · ${e(t.area)}</p>
+    ${t.move ? `<p>${route(s, t.move)} · Due ${formatTime(t.move.expected)}</p>` : ''}
+    <p>Load · ${t.qty} / ${t.capacity} ${e(t.unit)} · ${e(t.product || 'Empty')} ${e(t.batch)}</p>
+    <p>Home · ${e(location(s, t.home))}${t.max_kg ? ' · Max ' + t.max_kg + ' kg' : ''}${t.pm_days ? ' · PM every ' + t.pm_days + ' days' : ''}</p>
+    <p>Last check · ${t.checked ? e(t.inspection) + ' · ' + formatTime(t.checked) : 'Not checked'}</p>
+    <div class="actions">${t.job ? go(t.job.kind === 'PM' ? 'maintenance' : 'jobs', 'Review job', t.id) : t.stage === 'Pending' ? go('approvals', 'Review approval', t.id) : t.move || t.stage === 'Hold' ? go('inbound', 'Review receipt', t.id) : go('checks', 'Inspect asset', t.id) + (t.active ? go('movement', 'Record departure', t.id) + go('jobs', 'Report defect', t.id) : '')}</div>
+    ${t.stage === 'In Use' ? `<button class="btn mt" id="unload" data-version="${t.version}">Confirm unload</button>` : ''}
+    <p><a href="/api/trolleys/${encodeURIComponent(t.id)}/label" target="_blank" rel="noopener">Print QR label</a></p></section>`
+      : ''
+  }</div>
+    ${
+      t
+        ? `<section class="card mt"><h3>Last movements</h3>${dataTable(
+            ['Time', 'Route', 'Requested by', 'Status'],
+            (s.timeline || []).map(
+              (m) =>
+                `<tr><td>${formatTime(m.created)}</td><td>${route(s, m)}</td><td>${e(m.requester)}</td><td>${badge(m.judgement || m.state)}</td></tr>`,
+            ),
+          )}</section>`
+        : ''
+    }`
+  );
+}
+const criteria = {
+  label: ['Tag / QR label', 'Readable at 30 cm within 2 seconds'],
+  body: ['Bin body', 'No cracks, holes or deformation'],
+  wheels: ['Wheels & castors', 'Rolls straight for 3 m, play ≤ 2 mm'],
+  brake: ['Brake / lock · Critical', 'Brake holds under load'],
+  frame: ['Frame & handle · Critical', 'No cracks or sharp edges, bend ≤ 5 mm'],
+  slots: ['Shelves & slots', 'All present, flat and labelled'],
+  clean: ['Cleanliness & load', 'No debris or oil, load matches record'],
+};
+const photoField =
+  '<label>Photo (optional)<input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>';
+export function checklist(t) {
+  if (!t) return '';
+  const items =
+    t.kind === 'Bin'
+      ? ['label', 'body', 'clean']
+      : ['label', 'wheels', 'brake', 'frame', 'slots', 'clean'];
+  return `<p>${e(t.area)} · ${t.active ? 'Daily check' : 'Commissioning'}</p>${items
+    .map(
+      (
+        item,
+      ) => `<fieldset class="row"><div><b>${criteria[item][0]}</b><small>${criteria[item][1]}</small></div>
+  ${['OK', 'NG'].map((v) => `<label><input type="radio" name="${item}" value="${v}" required><span>${v}</span></label>`).join('')}</fieldset>`,
+    )
+    .join('')}
+  <label>Defect details (required for NG)<input name="note" maxlength="500"></label>${photoField}`;
+}
+const action = (a) => `<input type="hidden" name="action" value="${a}">`;
+export function checks(s) {
+  const eligible = s.trolleys.filter(
+    (t) => !t.job && !t.move && t.stage !== 'Hold' && (t.active || canManagePlant(s.user)),
+  );
+  return (
+    pageTitle('Daily health check', 'Check each item before use. Report any defect as NG.') +
+    `<div class="grid"><section class="card">
+  ${form('inspect', action('inspect') + selectField('Trolley / bin', 'trolley', assetOptions(s, eligible)) + `<div id="criteria">${checklist(eligible.find((t) => t.id === s.selected))}</div>`, 'Save inspection')}</section>
+  <section class="card"><h3>Inspection status</h3>${dataTable(
+    ['Asset', 'Location', 'Today'],
+    s.trolleys.map(
+      (t) =>
+        `<tr><td>${assetLink(t.id)}</td><td>${e(t.area)}</td><td>${today(t.checked) ? badge(t.inspection) : '—'}</td></tr>`,
+    ),
+  )}</section></div>`
+  );
+}
+function jobActions(s, j) {
+  const manager = canManagePlant(s.user);
+  const button = (action, label) =>
+    `<button class="btn" data-job="${j.id}" data-asset="${e(j.trolley)}" data-step="${action}">${label}</button>`;
+  if (['Reported', 'Scheduled'].includes(j.stage))
+    return manager ? button('start', 'Start work') : '';
+  if (j.stage === 'In repair' && j.technician === s.user.id)
+    return button('finish', 'Submit repair');
+  if (
+    j.stage === 'Verify' &&
+    j.technician !== s.user.id &&
+    (j.kind === 'PM'
+      ? manager || s.user.role === 'Quality User'
+      : j.reporter === s.user.id || (manager && Date.now() - j.repaired >= 7200000))
+  )
+    return button('accept', 'Accept') + button('reopen', 'Reopen');
+  return '';
+}
+export function maintenance(s, repair) {
+  const jobs = (s.jobs || []).filter((j) => !repair || j.kind === 'Repair');
+  const eligible = s.trolleys.filter(
+    (t) => !t.job && !t.move && t.stage !== 'Hold' && (repair || !t.pm_days),
+  );
+  return (
+    pageTitle(
+      repair ? 'NG feedback' : 'Maintenance',
+      repair
+        ? 'Report a fault, review the repair and accept or reopen it.'
+        : 'Preventive maintenance and repairs. Work in progress blocks departures.',
+    ) +
+    `<div class="grid"><section class="card"><h3>${repair ? 'Report a defect' : 'Schedule maintenance'}</h3>
+  ${!repair && !canManagePlant(s.user) ? go('jobs', 'Report a defect') : form('job', action(repair ? 'fault' : 'schedule') + selectField('Asset', 'trolley', assetOptions(s, eligible)) + (repair ? inputField('What went wrong?', 'note', 'text', 'maxlength="500"') + photoField : inputField('Repeat every (days)', 'days', 'number', 'min="1" max="3650"')), repair ? 'Report defect' : 'Schedule PM')}</section>
+  <section class="card"><h3>Work queue</h3>${[
+    'Scheduled',
+    'Reported',
+    'In repair',
+    'Verify',
+    'Closed',
+  ]
+    .filter((stage) => !repair || stage !== 'Scheduled')
+    .map(
+      (stage) =>
+        `<div class="row item">${stage === 'Closed' ? 'Closed in the last 24 hours' : stage === 'Verify' ? 'Awaiting acceptance' : stage}<b>${jobs.filter((j) => j.stage === stage).length}</b></div>`,
+    )
+    .join('')}</section></div>
+  <dialog id="work-dialog"><div class="row"><h3 id="work-title"></h3><button class="btn" id="close-work">Cancel</button></div>
+  ${form('work', '<input type="hidden" name="job"><input type="hidden" name="action"><input type="hidden" name="trolley">' + inputField('Details', 'note', 'text', 'maxlength="500"') + photoField, 'Save')}</dialog>
+  <section class="card mt"><h3>Tickets</h3>${dataTable(
+    ['Asset', 'Issue / repair', 'Due', 'Technician', 'Stage', 'Actions'],
+    jobs
+      .sort((a, b) => Number(b.trolley === s.selected) - Number(a.trolley === s.selected))
+      .map(
+        (j) =>
+          `<tr><td>${assetLink(j.trolley)}<small>${j.kind} #${j.id}</small></td><td>${e(j.issue)}<small>${e(j.reported_by)}</small>${e(j.work)}<div class="actions">${['before', 'after'].map((phase) => (j[phase + '_photo'] ? `<a href="/api/job-photos/${j[phase + '_photo']}" target="_blank" rel="noopener">${phase} photo</a>` : '')).join('')}</div>${j.reopens ? '<small>Reopened ' + j.reopens + ' times</small>' : ''}</td><td>${formatTime(j.due)} ${j.due < Date.now() && !j.closed ? badge('Overdue') : ''}</td><td>${e(j.assigned_to || '—')}</td><td>${badge(j.stage)}</td><td><div class="actions">${jobActions(s, j)}</div></td></tr>`,
+      ),
+  )}</section>`
+  );
+}
+
+export function pmReport(s) {
+  if (!s.pm) return '';
+  const { month, rows } = s.pm;
+  return `<section class="card mt pm"><div class="row"><h3>Preventive maintenance · ${e(month)}</h3><button class="btn" id="print">Print / PDF</button></div>
+  ${form('pm', inputField('Due month (UTC)', 'month', 'month', `value="${e(month)}"`), 'View report')}
+  ${dataTable(
+    ['Asset type', 'Planned', 'Done', 'Overdue', 'On time'],
+    rows.map(
+      (r) =>
+        `<tr><td>${e(r.kind)} · ${e(r.type)}</td><td>${r.planned}</td><td>${r.done}</td><td>${r.overdue}</td><td>${Math.round((100 * r.on_time) / r.planned)}%</td></tr>`,
+    ),
+  )}</section>`;
+}
+export function inbound(s) {
+  const holds = s.holds || [];
+  const arrivals = [
+    ...holds,
+    ...(s.activeMovements || s.movements).filter((m) => m.state === 'In Transit'),
+  ];
+  return `<div class="grid">${
+    arrivals
+      .sort((a, b) => Number(b.trolley === s.selected) - Number(a.trolley === s.selected))
+      .map((m) => {
+        const held = m.judgement === 'Hold';
+        const options = held
+          ? ['Accept', 'Reject']
+          : ['Accept', 'Deviation', 'Hold', 'Reject', 'Asset fault'];
+        const spares = s.trolleys.filter(
+          (t) =>
+            t.stage === 'Available' &&
+            t.location === m.destination &&
+            t.capacity >= m.qty &&
+            t.type === s.trolleys.find((a) => a.id === m.trolley)?.type,
+        );
+        return `<section class="card"><div class="row"><h3>${e(m.trolley)}</h3>${badge(held ? 'Hold' : m.expected < Date.now() ? 'Overdue' : m.state)}</div>
+    <p>${route(s, m)} · ${formatTime(m.expected)}</p><p>${e(m.product || 'Empty')} · ${e(m.batch)} · Qty ${m.qty}</p>
+    ${held ? `<p>${e(m.receipt_note)}</p>` : '<small>Check the destination, asset condition, part, batch, quantity and quality.</small>'}
+    ${
+      held && !['Admin', 'Quality User'].includes(s.user.role)
+        ? 'Waiting for quality review'
+        : form(
+            'receipt-' + m.id,
+            action(held ? 'resolve' : 'receive') +
+              (held
+                ? `<p>Counted: ${m.counted}</p>`
+                : inputField(
+                    'Counted quantity (±' + s.limits.tolerance + '%)',
+                    'counted',
+                    'number',
+                    `min="0" step="any" value="${m.qty}"`,
+                  )) +
+              selectField(
+                'Judgement',
+                'judgement',
+                options
+                  .map(
+                    (v) =>
+                      `<option value="${v}">${v === 'Deviation' ? 'Accept with deviation' : v}</option>`,
+                  )
+                  .join(''),
+              ) +
+              `<label hidden>Issue<select name="issue"><option value="">Choose issue</option><option>RJ-Q01 · Short quantity</option><option>RJ-Q02 · Excess quantity</option><option>RJ-P01 · Wrong part</option><option>RJ-B02 · Dirty bin</option><option>RJ-T01 · Wheel damaged</option><option>RJ-R01 · Wrong destination</option><option>Other</option></select></label><label hidden>Remarks<input name="note" maxlength="500"></label><label hidden>Expected return<input name="expected" type="datetime-local"></label>
+    ${m.qty ? `<label hidden>Transfer load to spare<select name="spare">${assetOptions(s, spares)}</select></label>` : ''}`,
+            held ? 'Confirm decision' : 'Confirm arrival',
+          )
+    }</section>`;
+      })
+      .join('') || '<div class="card empty">No arrivals waiting</div>'
+  }</div>`;
+}

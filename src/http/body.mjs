@@ -1,7 +1,7 @@
 import { fail } from '../errors.mjs';
 
 export async function readJson(request) {
-  if (!request.headers['content-type']?.startsWith('application/json'))
+  if (request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
     fail(415, 'Use application/json');
   const chunks = [];
   let length = 0;

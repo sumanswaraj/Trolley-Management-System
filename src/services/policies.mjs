@@ -1,5 +1,5 @@
 import { fail } from '../errors.mjs';
-import { integer, requiredText } from '../validation.mjs';
+import { integer, requiredText, finiteNumber } from '../validation.mjs';
 import { requireRole, MANAGER_ROLES } from '../security.mjs';
 
 /** Policy is configured by the plant; defaults preserve existing installations. */
@@ -30,11 +30,16 @@ export function policyService(repository) {
       }
       repository.transaction(() => {
         const previous = settings();
+        const limit = integer(input.transit_limit ?? previous.transit_limit, 'transit limit', 0);
+        const tolerance = finiteNumber(input.tolerance ?? previous.tolerance, 'quantity tolerance');
+        if (tolerance > 100) fail(400, 'Tolerance must be between 0 and 100%');
         repository.run(
-          'UPDATE plant_settings SET enforce_routes = ?, enforce_categories = ?, scope_operations = ? WHERE id = 1',
+          'UPDATE plant_settings SET enforce_routes = ?, enforce_categories = ?, scope_operations = ?,transit_limit=?,tolerance=? WHERE id = 1',
           Number(input.enforce_routes),
           Number(input.enforce_categories),
           Number(input.scope_operations),
+          limit,
+          tolerance,
         );
         repository.audit(user, 'Plant policy updated', 'plant', { previous, current: input });
       });
@@ -85,6 +90,15 @@ export function policyService(repository) {
         } else fail(404, 'Unknown policy rule');
         repository.audit(user, 'Plant rule configured', kind, input);
       });
+    },
+    checkTransitLimit() {
+      const { transit_limit } = settings();
+      if (
+        transit_limit &&
+        repository.get("SELECT COUNT(*) AS n FROM movements WHERE state='In Transit'").n >=
+          transit_limit
+      )
+        fail(409, 'Transit limit reached. Confirm arrivals before departing.');
     },
     requireLocation(user, location, action) {
       if (user.role === 'Admin' || !settings().scope_operations) return;

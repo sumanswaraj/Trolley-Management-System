@@ -138,3 +138,73 @@ test('administrator can configure plant policy and provision a one-time reader c
   await expect(page.getByRole('heading', { name: 'Save this credential now' })).toHaveCount(0);
   await expect(page.getByRole('cell', { name: 'Line entrance' })).toBeVisible();
 });
+
+test('register, inspect and find a bin by its RFID tag', async ({ page }) => {
+  await signIn(page);
+  await navigate(page, 'Add trolley / bin', 'Add trolley / bin');
+  await page.getByLabel('Asset kind').selectOption('Bin');
+  await page.getByLabel('Asset ID / QR value').fill('BN-100');
+  await page.getByLabel('Asset type').fill('Storage');
+  await page.locator('[name=capacity]').fill('40');
+  await page.getByLabel('RFID tag (optional)').fill('TAG-BN');
+  await page.getByRole('button', { name: 'Save and inspect' }).click();
+  await expect(page.getByText('Bin body')).toBeVisible();
+  for (const radio of await page.locator('fieldset label:first-of-type').all()) await radio.click();
+  await page.getByRole('button', { name: 'Save inspection' }).click();
+  await expect(page.locator('#criteria')).toBeEmpty();
+  await navigate(page, 'Scan trolley / bin', 'Scan trolley / bin');
+  await page.getByLabel('Asset ID or tag').fill('TAG-BN');
+  await page.getByRole('button', { name: 'Find asset' }).click();
+  await expect(page.getByRole('heading', { name: 'BN-100' })).toBeVisible();
+  await expect(page.getByText('Available', { exact: true })).toBeVisible();
+});
+test('board filters, blocked departures and repair queue use the same records', async ({
+  page,
+}) => {
+  await signIn(page, 'operator');
+  await navigate(page, 'Kanban board', 'Kanban board');
+  await page.getByLabel('Search fleet').fill('not present');
+  await expect(page.getByText('No matching assets')).toBeVisible();
+  await page.getByLabel('Search fleet').fill('TR-001');
+  await page.locator('.ticket').click();
+  await page.getByRole('button', { name: 'Report defect' }).click();
+  await page.getByLabel('What went wrong?').fill('Wheel stuck');
+  await page.getByRole('button', { name: 'Report defect' }).click();
+  await expect(page.getByText('Wheel stuck')).toBeVisible();
+  await navigate(page, 'Move / scan', 'Move or scan a trolley');
+  await page.getByLabel('Scan / trolley ID').fill('TR-001');
+  await expect(page.getByRole('button', { name: 'Record movement' })).toBeDisabled();
+});
+
+test('technician submits photo evidence and reporter verifies work', async ({ page }) => {
+  const png = await QRCode.toBuffer('test image');
+  const photo = { name: 'test.png', mimeType: 'image/png', buffer: png };
+  await signIn(page, 'operator');
+  await navigate(page, 'NG feedback', 'NG feedback');
+  await page.locator('#job select').selectOption('TR-001');
+  await page.getByLabel('What went wrong?').fill('Damaged handle');
+  await page.locator('#job input[type=file]').setInputFiles(photo);
+  await page.getByRole('button', { name: 'Report defect' }).click();
+  await expect(page.getByText('before photo')).toBeVisible();
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.locator('#login')).toBeVisible();
+  await signIn(page, 'supervisor');
+  await navigate(page, 'Maintenance', 'Maintenance');
+  await page.getByRole('button', { name: 'Start work' }).click();
+  await page.getByRole('button', { name: 'Submit repair' }).click();
+  await page.getByLabel('Details').fill('Handle replaced and tested');
+  await page.locator('#work input[type=file]').setInputFiles(photo);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  const link = page.getByText('after photo');
+  await expect(link).toBeVisible();
+  const response = await page.request.get(application.base + (await link.getAttribute('href')));
+  expect(response.headers()['content-type']).toBe('image/jpeg');
+  expect((await response.body()).length).toBeGreaterThan(100);
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.locator('#login')).toBeVisible();
+  await signIn(page, 'operator');
+  await navigate(page, 'NG feedback', 'NG feedback');
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Accept', exact: true }).click();
+  await expect(page.getByText('Closed', { exact: true })).toBeVisible();
+});

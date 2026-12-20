@@ -36,6 +36,18 @@ export function policyView(state) {
               'Restrict operations by assigned location',
               'scope_operations',
               policy.settings.scope_operations,
+            ) +
+            inputField(
+              'In-transit limit (0 for unlimited)',
+              'transit_limit',
+              'number',
+              `min="0" value="${policy.settings.transit_limit}"`,
+            ) +
+            inputField(
+              'Receipt tolerance (%)',
+              'tolerance',
+              'number',
+              `min="0" max="100" step="any" value="${policy.settings.tolerance}"`,
             ),
           'Save enforcement',
         )}

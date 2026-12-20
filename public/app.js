@@ -1,3 +1,7 @@
+import { prepareAssets, board, matches, checklist } from './operations.js';
+import { escapeHtml as escape } from './ui.js';
+let selected = '';
+let generation = 0;
 import { QrScanner } from './scanner.js';
 import { api } from './api.js';
 import { loginView, workspaceView, fleetTable } from './views.js';
@@ -24,6 +28,9 @@ function stopCamera() {
   if (stop) stop.hidden = true;
 }
 function showLogin() {
+  generation++;
+  selected = '';
+  currentPage = 'dashboard';
   stopCamera();
   readerSecret = null;
   state = null;
@@ -31,13 +38,29 @@ function showLogin() {
 }
 function render() {
   stopCamera();
+  state.selected = selected;
   state.readerSecret = readerSecret;
   application.innerHTML = workspaceView(state, currentPage);
+  if (currentPage === 'movement' && selected) {
+    document.getElementById('move').elements.trolley.value = selected;
+    updateLoad(true);
+  }
+  if (document.getElementById('search')) filterFleet();
+  const nav = application.querySelector('nav [aria-current]');
+  if (nav && innerWidth <= 850) nav.parentElement.scrollLeft = nav.offsetLeft - 12;
 }
 async function refresh() {
+  const request = ++generation;
   try {
     const updatedState = await api('state');
-    if (updatedState.user.role === 'Admin') updatedState.accounts = await api('users');
+    updatedState.trolleys = prepareAssets(updatedState);
+    if (currentPage === 'scan' && selected)
+      updatedState.timeline = (
+        await api('history?limit=5&trolley=' + encodeURIComponent(selected))
+      ).items;
+    if (currentPage === 'reports') updatedState.pm = await api('reports/pm');
+    if (['users', 'policies'].includes(currentPage) && updatedState.user.role === 'Admin')
+      updatedState.accounts = await api('users');
     if (currentPage === 'policies' && ['Admin', 'Supervisor'].includes(updatedState.user.role))
       updatedState.policy = await api('policies');
     if (currentPage === 'readers' && updatedState.user.role === 'Admin')
@@ -46,6 +69,7 @@ async function refresh() {
     if (currentPage === 'audit' && ['Admin', 'Supervisor'].includes(updatedState.user.role))
       updatedState.auditPage = await api('audit');
     if (currentPage === 'reports') updatedState.report = await api('reports/summary');
+    if (request !== generation) return;
     state = updatedState;
     render();
   } catch (error) {
@@ -70,9 +94,31 @@ async function submitMovement(form, input) {
     form.dataset.signature = signature;
     form.dataset.requestKey = crypto.randomUUID();
   }
-  await api('movements', { ...payload, key: form.dataset.requestKey });
+  const saved = await api('movements', { ...payload, key: form.dataset.requestKey });
+  selected = trolley.id;
+  currentPage = saved.state === 'Pending' ? 'approvals' : 'inbound';
 }
 
+async function photoData(file) {
+  if (!file.size) return '';
+  if (file.size > 12000000 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type))
+    throw new Error('Choose a JPEG, PNG or WebP file up to 12 MB.');
+  const bitmap = await createImageBitmap(file);
+  const canvas = document.createElement('canvas');
+  try {
+    for (const size of [640, 480, 320, 200]) {
+      const scale = Math.min(1, size / Math.max(bitmap.width, bitmap.height));
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const encoded = canvas.toDataURL('image/jpeg', 0.7).split(',')[1];
+      if (encoded.length <= 27304) return encoded;
+    }
+    throw new Error('Choose a smaller photo.');
+  } finally {
+    bitmap.close();
+  }
+}
 application.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (mutationPending) return;
@@ -98,10 +144,42 @@ application.addEventListener('submit', async (event) => {
       render();
       return;
     }
-    if (formId === 'move') await submitMovement(form, input);
+    if (formId === 'lookup') {
+      selected = (await api('scan?code=' + encodeURIComponent(input.code.trim()))).id;
+      await refresh();
+      return;
+    }
+    if (formId === 'pm') {
+      state.pm = await api('reports/pm?month=' + encodeURIComponent(input.month));
+      render();
+      return;
+    }
+    if (formId === 'inspect' || formId === 'job' || formId === 'work') {
+      if (input.photo) input.photo = await photoData(input.photo);
+      if (input.job) input.job = Number(input.job);
+      if (input.days) input.days = Number(input.days);
+      await api('operations', input);
+      selected = '';
+      if (input.action === 'inspect') {
+        const failed = ['body', 'wheels', 'frame', 'clean', 'brake', 'slots'].some(
+          (key) => input[key] === 'NG',
+        );
+        if (
+          failed ||
+          (input.label === 'NG' && !state.trolleys.find((t) => t.id === input.trolley)?.active)
+        )
+          currentPage = 'jobs';
+      }
+    } else if (formId.startsWith('receipt-')) {
+      if (input.counted !== undefined) input.counted = Number(input.counted);
+      if (input.expected) input.expected = new Date(input.expected).getTime();
+      await api('movements/' + formId.slice(8) + '/' + input.action, input);
+    } else if (formId === 'move') await submitMovement(form, input);
     else if (formId.startsWith('policy-')) {
       const kind = formId.replace('policy-', '');
       if (kind === 'settings') {
+        input.transit_limit = Number(input.transit_limit);
+        input.tolerance = Number(input.tolerance);
         for (const key of ['enforce_routes', 'enforce_categories', 'scope_operations'])
           input[key] = form.elements[key].checked;
       }
@@ -114,9 +192,18 @@ application.addEventListener('submit', async (event) => {
       await api(`policies/${kind}`, input);
     } else if (formId === 'readers') readerSecret = await api('readers', input);
     else {
-      if (formId === 'locations') input.external = form.elements.external.checked;
+      if (formId === 'locations') {
+        input.minimum = Number(input.minimum);
+        input.external = form.elements.external.checked;
+      }
+      if (input.maxKg) input.maxKg = Number(input.maxKg);
       if (formId === 'trolleys') input.capacity = Number(input.capacity);
+      if (input.days) input.days = Number(input.days);
       await api(formId, input);
+      if (formId === 'trolleys') {
+        currentPage = 'checks';
+        selected = input.id.trim();
+      }
     }
     notify('Saved successfully');
     await refresh();
@@ -129,17 +216,145 @@ application.addEventListener('submit', async (event) => {
   }
 });
 
-application.addEventListener('input', (event) => {
-  if (event.target.id !== 'search') return;
-  const query = event.target.value.toLowerCase();
-  const matching = state.trolleys.filter((trolley) => {
-    const location =
-      state.locations.find((record) => record.id === trolley.location)?.name || trolley.location;
-    return [trolley.id, trolley.type, location].join(' ').toLowerCase().includes(query);
-  });
-  document.getElementById('fleet').innerHTML = fleetTable(state, matching);
-});
+let previewTimer;
+let previewVersion = 0;
+function previewRules(form, t) {
+  clearTimeout(previewTimer);
+  const version = ++previewVersion;
+  const message = document.getElementById('rule-preview');
+  message.hidden = true;
+  if (!t || !form.checkValidity()) return;
+  previewTimer = setTimeout(async () => {
+    const input = Object.fromEntries(new FormData(form));
+    try {
+      const result = await api('movements/check', {
+        ...input,
+        version: t.version,
+        qty: Number(input.qty),
+        expected: new Date(input.expected).getTime(),
+      });
+      if (version !== previewVersion || !form.isConnected) return;
+      const warnings = [...result.flags];
+      if (result.requiresQuality) warnings.push('Quality release required');
+      if (result.external) warnings.push('Outside plant');
+      message.textContent = warnings.length
+        ? 'Approval required · ' + warnings.join(' · ')
+        : 'Plant checks passed';
+      message.className = warnings.length ? 'amber' : 'green';
+    } catch (error) {
+      if (version !== previewVersion || !form.isConnected) return;
+      if (error.status === 401) {
+        showLogin();
+        return;
+      }
+      message.textContent = error.message;
+      message.className = 'red';
+    }
+    message.hidden = false;
+  }, 300);
+}
 
+function updateLoad(fill) {
+  const form = document.getElementById('move');
+  if (!form) return;
+  const fields = form.elements;
+  const t = state.trolleys.find((t) => t.id === fields.trolley.value.trim());
+  const info = document.getElementById('load-info');
+  info.hidden = !t;
+  fields.qty.removeAttribute('max');
+  form.querySelector('[type=submit]').disabled = false;
+  if (!t) {
+    previewRules(form, null);
+    return;
+  }
+  if (fill) {
+    fields.product.value = t.product || '';
+    fields.batch.value = t.batch || 'EMPTY';
+    fields.qty.value = t.qty;
+  }
+  const qty = Number(fields.qty.value);
+  const warning =
+    qty > t.capacity ? 'Over capacity' : qty > t.capacity * 0.9 ? 'Check the load is secure' : '';
+  const ready = ['Available', 'In Use', 'Outside Plant'].includes(t.stage);
+  fields.qty.max = t.capacity;
+  previewRules(form, t);
+  info.innerHTML = `<b>${escape(t.area)} · ${escape(t.stage)}</b><small>${qty} / ${t.capacity} ${escape(t.unit)} · ${Math.round((qty / t.capacity) * 100)}%</small><progress value="${Math.min(t.capacity, Math.max(0, qty))}" max="${t.capacity}"></progress><small>${warning}</small>`;
+  form.querySelector('[type=submit]').disabled = !ready || qty > t.capacity;
+}
+function filterFleet() {
+  const search = document.getElementById('search');
+  if (!search) return;
+  const area = document.getElementById('area').value;
+  const type = document.getElementById('type').value;
+  const list = state.trolleys.filter(
+    (t) =>
+      (!area || t.location === area) &&
+      (!type || type === t.type) &&
+      matches(state, t, search.value),
+  );
+  const target = document.getElementById('board') || document.getElementById('fleet');
+  target.innerHTML = list.length
+    ? target.id === 'board'
+      ? board(state, list)
+      : fleetTable(state, list)
+    : '<div class="empty">No matching assets</div>';
+}
+application.addEventListener('input', ({ target }) => {
+  if (target.name === 'counted') {
+    const field = target.form.elements.judgement;
+    const sent = Number(target.defaultValue);
+    const delta = Math.abs(Number(target.value) - sent);
+    field.value =
+      delta === 0
+        ? 'Accept'
+        : delta * 100 > sent * state.limits.tolerance + 1e-8
+          ? 'Hold'
+          : 'Deviation';
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  if (target.id === 'quick') {
+    const results = document.getElementById('results');
+    results.hidden = !target.value.trim();
+    results.innerHTML =
+      state.trolleys
+        .filter((t) => matches(state, t, target.value))
+        .slice(0, 7)
+        .map(
+          (t) =>
+            `<button data-page="scan" data-asset="${escape(t.id)}"><b>${escape(t.id)}</b> · ${escape(t.area)} · ${escape(t.stage)}</button>`,
+        )
+        .join('') || '<p>No matching assets</p>';
+  }
+  if (['area', 'type', 'search'].includes(target.id)) filterFleet();
+  if (target.form?.getAttribute('id') === 'move') updateLoad(target.name === 'trolley');
+});
+application.addEventListener('change', ({ target }) => {
+  if (target.name === 'judgement') {
+    for (const key of ['note', 'issue', 'expected', 'spare']) {
+      const field = target.form.elements[key];
+      if (!field) continue;
+      field.required = ['note', 'issue'].includes(key)
+        ? target.value !== 'Accept'
+        : key === 'expected'
+          ? target.value === 'Reject'
+          : target.value === 'Asset fault';
+      field.parentElement.hidden = !field.required;
+    }
+  }
+  if (target.name === 'trolley' && target.closest('#inspect'))
+    document.getElementById('criteria').innerHTML = checklist(
+      state.trolleys.find((t) => t.id === target.value),
+    );
+});
+document.addEventListener('click', ({ target }) => {
+  const results = document.getElementById('results');
+  if (results && !target.closest('.quick')) results.hidden = true;
+});
+application.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') document.getElementById('results')?.setAttribute('hidden', '');
+  if (event.target.id === 'quick' && event.key === 'Enter')
+    document.querySelector('#results:not([hidden]) button')?.click();
+});
 async function exportMovements() {
   const fields = [
     'id',
@@ -154,6 +369,11 @@ async function exportMovements() {
     'received',
     'exception_reason',
     'decision_reason',
+    'judgement',
+    'receipt_note',
+    'receipt_issue',
+    'counted',
+    'spare',
   ];
   const csvCell = (value) =>
     '"' +
@@ -181,9 +401,16 @@ async function exportMovements() {
 async function startCamera() {
   const video = document.getElementById('scan-video');
   const status = document.getElementById('scan-status');
+  stopCamera();
   scanner = new QrScanner(
     video,
     (value) => {
+      if (currentPage === 'scan') {
+        const form = document.getElementById('lookup');
+        form.elements.code.value = value;
+        form.requestSubmit();
+        return true;
+      }
       const trolley = state.trolleys.find((record) => record.id === value.trim());
       if (!trolley) {
         status.textContent = 'QR value does not match a registered trolley.';
@@ -194,6 +421,7 @@ async function startCamera() {
       form.elements.product.value = trolley.product || '';
       form.elements.qty.value = trolley.qty;
       form.elements.batch.value = trolley.batch || 'EMPTY';
+      updateLoad(false);
       status.textContent = `Scanned ${trolley.id}. Check the load and destination before recording departure.`;
       document.getElementById('stop-camera').hidden = true;
       return true;
@@ -217,7 +445,49 @@ application.addEventListener('click', async (event) => {
   const button = event.target.closest('button');
   if (!button || mutationPending) return;
   try {
-    if (button.dataset.page) {
+    if (button.id === 'menu') {
+      const nav = document.getElementById('navigation');
+      button.setAttribute('aria-expanded', String(nav.classList.toggle('expanded')));
+    } else if (button.id === 'unload') {
+      if (!window.confirm('Has the entire load been removed?')) return;
+      mutationPending = true;
+      await api('operations', {
+        action: 'unload',
+        trolley: selected,
+        version: Number(button.dataset.version),
+      });
+      await refresh();
+    } else if (button.id === 'reveal') {
+      const field = document.getElementById('password');
+      field.type = field.type === 'password' ? 'text' : 'password';
+      button.setAttribute('aria-pressed', String(field.type === 'text'));
+      button.setAttribute('aria-label', field.type === 'text' ? 'Hide password' : 'Show password');
+    } else if (button.id === 'print') window.print();
+    else if (button.id === 'close-work') document.getElementById('work-dialog').close();
+    else if (button.dataset.job) {
+      const { step, asset, job } = button.dataset;
+      if (['finish', 'reopen'].includes(step)) {
+        const form = document.getElementById('work');
+        form.reset();
+        form.elements.job.value = job;
+        form.elements.action.value = step;
+        form.elements.trolley.value = asset;
+        document.getElementById('work-title').textContent =
+          step === 'finish' ? 'Repair and test results' : 'Reason for reopening';
+        document.getElementById('work-dialog').showModal();
+        return;
+      }
+      if (
+        step === 'accept' &&
+        !window.confirm('Have you verified the work and confirmed the asset is safe?')
+      )
+        return;
+      mutationPending = true;
+      await api('operations', { action: step, trolley: asset, job: Number(job) });
+      await refresh();
+    } else if (button.dataset.page) {
+      selected = button.dataset.asset || '';
+      window.scrollTo(0, 0);
       readerSecret = null;
       currentPage = button.dataset.page;
       await refresh();
@@ -303,6 +573,9 @@ setInterval(async () => {
     mutationPending ||
     scanner ||
     application.querySelector('form') ||
+    application.querySelector('nav.expanded') ||
+    application.querySelector('#quick')?.value ||
+    application.querySelector('#search') ||
     application.contains(document.activeElement) ||
     currentPage === 'history' ||
     currentPage === 'audit'

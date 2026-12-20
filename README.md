@@ -13,7 +13,7 @@ Open https://smart-trolley-demo.swarajminiscience199.chatgpt.site and sign in wi
 3. Run `npm ci --omit=dev --ignore-scripts` to install the pinned QR packages.
 4. Run `node --env-file=.env server.mjs`. On Windows, you can double-click start-windows.cmd; it installs production dependencies if missing.
 5. Open http://127.0.0.1:8080 and sign in as admin with your configured password.
-6. Add locations, products (category/unit) and trolleys (capacity/unit), then create named users.
+6. Add locations and products in Plant setup. Register a trolley or bin and complete its commissioning check. Create named accounts for operators and independent reviewers.
 7. Configure compatibility, routes and location rights in Plant rules before enabling enforcement.
 
 ADMIN_PASSWORD bootstraps the first account only; changing it after initial setup does not reset an existing password. Reader provisioning additionally requires DEVICE_ENCRYPTION_KEY; manual/QR workflows work without it.
@@ -31,6 +31,17 @@ ADMIN_PASSWORD bootstraps the first account only; changing it after initial setu
 - Docker/Compose, Windows launcher, backup script, integration/browser tests, formatting checks, CI and operational documentation.
 
 The original supplied demo is preserved as public/prototype.html for reference. It is not served by the operational app, so its simulated roles/CDN scripts cannot run within an authenticated workspace.
+
+## Plant operations
+
+The Node app applies migration 005 automatically. Back up the SQLite database before upgrading. Existing assets keep their status. Newly registered assets, including those created by API clients, stay inactive until a supervisor or administrator submits a passing inspection through `POST /api/operations` with action `inspect`. Trolleys require label, wheels, brake, frame, slots and clean. Bins require label, body and clean. Each value must be `OK` or `NG`.
+
+- Use Scan trolley / bin to find an asset by ID, camera or registered tag. Confirm unloading only after removing the entire load.
+- A failed daily inspection opens a repair ticket and blocks movement. A label-only fault on an active asset generates a re-tag alert. Verify the displayed inspection criteria against the manufacturer's standards before use.
+- Supervisors or administrators take repair jobs and enter work and test results. The reporter accepts or reopens a repair. After two hours a supervisor or administrator can verify it. A technician cannot sign off their own work. Job photos are compressed and stored in SQLite, visible to signed-in plant users.
+- Set a preventive maintenance interval in days at registration or in Maintenance. Work blocks departures once started. Independent sign-off by a manager or Quality User schedules the next cycle. The monthly report groups work by UTC due month.
+- Plant rules defaults to unlimited transit and 2% receipt tolerance. Review these settings before rollout. Holds require a Quality User or administrator. Rejection creates a return request for independent approval. A loaded faulty asset needs an available matching spare at the receiving location.
+- Daily check progress uses the browser's local date. The hosted D1 demo has a separate frontend and schema and does not include these Node features.
 
 ## Workflow
 

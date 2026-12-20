@@ -44,6 +44,23 @@ export async function fixture(dbPath = ':memory:', options = {}) {
   };
 }
 
+export async function commission(fixture, trolley) {
+  const result = await fixture.request(
+    'operations',
+    {
+      action: 'inspect',
+      trolley,
+      label: 'OK',
+      wheels: 'OK',
+      brake: 'OK',
+      frame: 'OK',
+      slots: 'OK',
+      clean: 'OK',
+    },
+    fixture.admin,
+  );
+  assert.equal(result.status, 200);
+}
 export async function prepare(fixture) {
   const { request, admin } = fixture;
   for (const location of [
@@ -64,6 +81,7 @@ export async function prepare(fixture) {
     ).status,
     201,
   );
+  await commission(fixture, 'TR-001');
   for (const [username, role] of [
     ['operator', 'Operator'],
     ['supervisor', 'Supervisor'],

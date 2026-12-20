@@ -97,6 +97,8 @@ export function readerService(repository, encryptionKey) {
       if (!repository.get('SELECT id FROM trolleys WHERE id = ?', trolley))
         fail(400, 'Unknown trolley');
       repository.transaction(() => {
+        if (repository.get('SELECT id FROM trolleys WHERE id=? AND id<>?', tag, trolley))
+          fail(409, 'Tag conflicts with another ID');
         const previous = repository.get('SELECT trolley FROM trolley_tags WHERE tag = ?', tag);
         if (previous && previous.trolley !== trolley)
           fail(409, 'Tag is already assigned to another trolley');

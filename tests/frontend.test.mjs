@@ -25,6 +25,13 @@ const state = {
 test('all workspace views render and untrusted values are escaped', () => {
   for (const page of [
     'dashboard',
+    'kanban',
+    'checks',
+    'register',
+    'maintenance',
+    'jobs',
+    'scan',
+    'inbound',
     'fleet',
     'movement',
     'approvals',
