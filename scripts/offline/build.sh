@@ -14,6 +14,8 @@ cp scripts/offline/preview.mjs "$build/"
 cd "$build"
 (cd Smart-Trolley && npm ci --omit=dev --ignore-scripts --no-fund --no-audit)
 node preview.mjs
+zip -Xq -9 Smart-Trolley-Preview.zip Smart-Trolley-Preview.html
+unzip -p Smart-Trolley-Preview.zip Smart-Trolley-Preview.html | cmp - Smart-Trolley-Preview.html
 zip -qr Smart-Trolley-Node24.zip Smart-Trolley
 cd Smart-Trolley
 curl -fsSL --retry 2 https://nodejs.org/dist/v24.22.3/win-x64/node.exe -o node.exe

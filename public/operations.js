@@ -214,6 +214,12 @@ function performanceView(days) {
 }
 
 export function board(s, assets) {
+  const visibleCards = 4;
+  const ticket = (
+    t,
+  ) => `<button class="card ticket" data-page="scan" data-asset="${e(t.id)}"><b>${e(t.id)}</b><small>${e(t.type)}</small>
+      ${t.move ? route(s, t.move) : e(t.area)}<small>${t.job ? e(t.job.issue) : t.qty ? e(t.batch) + ' · ' + t.qty + ' / ' + t.capacity : 'Empty'}</small>
+      ${t.move ? (t.move.expected < Date.now() ? badge('Overdue') : `<small>Due ${formatTime(t.move.expected)}</small>`) : ''}</button>`;
   const lanes = [
     'Available',
     'Pending',
@@ -235,16 +241,20 @@ export function board(s, assets) {
       .map((stage) => {
         const list = assets.filter((t) => t.stage === stage);
         if (!list.length && !lanes.slice(0, 4).includes(stage)) return '';
-        return `<section class="lane ${tones[stage]}"><div class="row"><b>${stage === 'Verify' ? 'User acceptance' : stage}</b>${list.length}</div>
-    ${list
-      .map(
-        (
-          t,
-        ) => `<button class="card ticket" data-page="scan" data-asset="${e(t.id)}"><b>${e(t.id)}</b><small>${e(t.type)}</small>
-      ${t.move ? route(s, t.move) : e(t.area)}<small>${t.job ? e(t.job.issue) : t.qty ? e(t.batch) + ' · ' + t.qty + ' / ' + t.capacity : 'Empty'}</small>
-      ${t.move ? (t.move.expected < Date.now() ? badge('Overdue') : `<small>Due ${formatTime(t.move.expected)}</small>`) : ''}</button>`,
-      )
-      .join('')}</section>`;
+        const title = stage === 'Verify' ? 'User acceptance' : stage;
+        const extra = list.length - visibleCards;
+        return `<section class="lane ${tones[stage]}" aria-label="${title}">
+          <div class="row"><b>${title}</b>${list.length}</div>
+          ${list.slice(0, visibleCards).map(ticket).join('')}
+          ${
+            extra > 0
+              ? `<details class="lane-more">
+            <summary><span>Show ${extra} more</span><span>Show less</span></summary>
+            ${list.slice(visibleCards).map(ticket).join('')}
+          </details>`
+              : ''
+          }
+        </section>`;
       })
       .join('')
   );

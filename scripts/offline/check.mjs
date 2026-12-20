@@ -33,6 +33,16 @@ try {
     await p.click('nav [data-page=kanban]');
     await p.waitForSelector('.ticket');
     assert.equal(await p.locator('.ticket').count(), 24);
+    const folded = p.locator('.lane:has(details)');
+    assert.ok((await folded.count()) >= 2);
+    for (const lane of await folded.all()) {
+      const cards = lane.locator('.ticket:visible');
+      assert.equal(await cards.count(), 4);
+      await lane.locator('summary').click();
+      assert.equal(await cards.count(), await lane.locator('.ticket').count());
+      await lane.locator('summary').click();
+      assert.equal(await cards.count(), 4);
+    }
     await p.click('nav [data-page=scan]');
     await p.fill('#lookup [name=code]', 'TAG-1');
     await p.click('#lookup button[type=submit]');

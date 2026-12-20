@@ -742,6 +742,19 @@ label.check {
   min-height: 160px;
   padding: 12px;
 }
+.lane-more {
+  margin: 10px 0 0;
+}
+.lane-more summary {
+  padding: 10px 0;
+  text-align: center;
+  font-size: 13px;
+  color: #185fbb;
+}
+.lane-more:not([open]) summary span:last-child,
+.lane-more[open] summary span:first-child {
+  display: none;
+}
 .ticket {
   display: grid;
   text-align: left;

@@ -272,3 +272,33 @@ test('upload CSV through review and apply, without writing on preview', async ({
   await expect(page.locator('#import-review')).toContainText('Import applied');
   expect((await application.repository.trolley('BIN-7')).kind).toBe('Bin');
 });
+
+test('Kanban folds after four cards and still searches the whole column', async ({ page }) => {
+  for (let i = 1; i <= 5; i++) {
+    const result = await application.request(
+      'trolleys',
+      { id: 'NEW-' + i, type: 'Rack', location: 'STORE', capacity: 10 },
+      application.admin,
+    );
+    expect(result.status).toBe(201);
+  }
+  await signIn(page);
+  await navigate(page, 'Kanban board', 'Kanban board');
+  const lane = page.locator('.lane[aria-label="Inactive"]');
+  const visible = lane.locator('.ticket:visible');
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 840 });
+    await expect(visible).toHaveCount(4);
+    await expect(lane.locator('.row')).toContainText('5');
+    await expect(page.locator('.lane[aria-label="Available"] summary')).toHaveCount(0);
+    await lane.getByText('Show 1 more').click();
+    await expect(visible).toHaveCount(5);
+    await lane.getByText('Show less').click();
+    await expect(visible).toHaveCount(4);
+  }
+  await page.locator('#search').fill('NEW-5');
+  await expect(visible).toHaveCount(1);
+  await expect(lane.locator('summary')).toHaveCount(0);
+  await visible.click();
+  await expect(page.getByRole('heading', { name: 'NEW-5' })).toBeVisible();
+});
