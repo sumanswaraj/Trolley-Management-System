@@ -1,7 +1,7 @@
-import { reportData } from './Trolley-Management-Software/src/services/reports.mjs';
-import { deadlines } from './Trolley-Management-Software/src/services/follow-up.mjs';
-import { labelService } from './Trolley-Management-Software/src/services/labels.mjs';
-import { sample } from './Trolley-Management-Software/sample.mjs';
+import { reportData } from './Trolley-Management-System/src/services/reports.mjs';
+import { deadlines } from './Trolley-Management-System/src/services/follow-up.mjs';
+import { labelService } from './Trolley-Management-System/src/services/labels.mjs';
+import { sample } from './Trolley-Management-System/sample.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 const { admin, db, policies, ops, readers, accounts, reports, masters } = await sample();
 const q = new URLSearchParams();
@@ -44,7 +44,7 @@ for (const kind of ['trolleys', 'locations']) {
   }
 }
 db.close();
-const read = (name) => readFileSync('Trolley-Management-Software/public/' + name, 'utf8');
+const read = (name) => readFileSync('Trolley-Management-System/public/' + name, 'utf8');
 const data = (source) => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
 const map = {};
 const rewrite = (s) => s.replace(/from '\.\/(.*?)\.js'/g, "from 'preview-$1'");
@@ -139,4 +139,4 @@ const html = read('index.html')
     '<body><div class="sample"><b>Offline preview</b> · Sample data · Use the ZIP to save changes during a test session.</div>',
   )
   .replace('<title>', '<title>Offline preview · ');
-writeFileSync('Trolley-Management-Software-Preview.html', html);
+writeFileSync('Trolley-Management-System-Preview.html', html);

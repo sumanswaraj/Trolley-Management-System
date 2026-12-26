@@ -1,4 +1,4 @@
-# Trolley Management Software server installation
+# Trolley Management System server installation
 
 The server runs the authenticated Node application against a persistent MongoDB database. The HTML preview and the Windows and Node demo launchers use sample records. Keep those downloads off the production server.
 

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 export const metadata: Metadata = {
-  title: "Trolley Management Software Demo",
+  title: "Trolley Management System Demo",
   description:
     "Private interactive trolley workflow demo with a connected persistent database.",
 };
