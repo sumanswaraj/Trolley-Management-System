@@ -1,7 +1,7 @@
-# Add Smart Trolley to an existing AWS app
+# Add Trolley Management Software to an existing AWS app
 
 Deploy the trolley module on a dedicated HTTPS hostname, such as
-`trolley.example.com`. Add a **Trolley Management** link on the host app's
+`trolley.example.com`. Add a **Trolley Management Software** link on the host app's
 home page that opens that hostname in the same tab. The module uses paths
 such as `/api/state` from the root of its hostname. Configure host-based
 routing on the existing load balancer if it can reach the new service.
@@ -40,8 +40,8 @@ the link on the home page.
    ```sh
    AWS_REGION=us-east-1
    ECR_REGISTRY=123456789012.dkr.ecr.us-east-1.amazonaws.com
-   IMAGE_TAG=staging-dfcc8c8
-   IMAGE="$ECR_REGISTRY/smart-trolley:$IMAGE_TAG"
+   IMAGE_TAG=staging-9eb88d4
+   IMAGE="$ECR_REGISTRY/trolley-management-software:$IMAGE_TAG"
 
    aws ecr get-login-password --region "$AWS_REGION" |
      docker login --username AWS --password-stdin "$ECR_REGISTRY"
