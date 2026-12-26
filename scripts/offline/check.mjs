@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH });
 const errors = [];
 const demo = spawn(process.execPath, ['offline.mjs'], {
-  cwd: 'verify/Trolley-Management-Software',
+  cwd: 'verify/Trolley-Management-System',
 });
 try {
   const [bytes] = await once(demo.stdout, 'data');
@@ -24,8 +24,7 @@ try {
       }
       return r.continue();
     });
-    if (preview)
-      await p.setContent(readFileSync('Trolley-Management-Software-Preview.html', 'utf8'));
+    if (preview) await p.setContent(readFileSync('Trolley-Management-System-Preview.html', 'utf8'));
     else await p.goto(url);
     if (!preview) {
       await p.fill('[name=username]', 'admin');

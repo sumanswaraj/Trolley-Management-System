@@ -1,4 +1,4 @@
-# Trolley Management Software
+# Trolley Management System
 
 Version 0.4.0 is a runnable full-stack plant pilot with a responsive UI, authenticated Node.js API, MongoDB or SQLite storage, configurable plant policies and a signed reader-observation interface. Code is separated into views, controllers, services, validation, security, database access and versioned migrations.
 

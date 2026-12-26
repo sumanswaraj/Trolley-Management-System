@@ -42,7 +42,7 @@ const openMovements = (state) =>
     ['Pending', 'In Transit'].includes(movement.state),
   );
 
-const brand = `<div class="brand"><i>${icon('trolley')}</i><div>Trolley Management Software<small>Plant operations</small></div></div>`;
+const brand = `<div class="brand"><i>${icon('trolley')}</i><div>Trolley Management System<small>Plant operations</small></div></div>`;
 export function loginView() {
   return `<main class="login"><div class="illustration">${brand}<img src="/warehouse.svg" alt=""></div>
   <section><div class="login-form">${brand}<h1>Sign in</h1>

@@ -6,18 +6,18 @@ out=$root/dist/offline
 mkdir -p "$out"
 build=$(mktemp -d "$root/dist/build.XXXXXXXX")
 trap 'rm -rf -- "$build"' EXIT
-mkdir -p "$build/Trolley-Management-Software/public"
-cp -r src sample-csv migrations server.mjs package.json package-lock.json scripts/offline/{sample.mjs,offline.mjs,READ-ME.txt,Start-Windows.cmd} "$build/Trolley-Management-Software/"
-cp public/*.js public/warehouse.svg public/index.html public/style.css "$build/Trolley-Management-Software/public/"
-sed -i 's/$/\r/' "$build/Trolley-Management-Software/Start-Windows.cmd"
+mkdir -p "$build/Trolley-Management-System/public"
+cp -r src sample-csv migrations server.mjs package.json package-lock.json scripts/offline/{sample.mjs,offline.mjs,READ-ME.txt,Start-Windows.cmd} "$build/Trolley-Management-System/"
+cp public/*.js public/warehouse.svg public/index.html public/style.css "$build/Trolley-Management-System/public/"
+sed -i 's/$/\r/' "$build/Trolley-Management-System/Start-Windows.cmd"
 cp scripts/offline/preview.mjs "$build/"
 cd "$build"
-(cd Trolley-Management-Software && npm ci --omit=dev --ignore-scripts --no-fund --no-audit)
+(cd Trolley-Management-System && npm ci --omit=dev --ignore-scripts --no-fund --no-audit)
 node preview.mjs
-zip -Xq -9 Trolley-Management-Software-Preview.zip Trolley-Management-Software-Preview.html
-unzip -p Trolley-Management-Software-Preview.zip Trolley-Management-Software-Preview.html | cmp - Trolley-Management-Software-Preview.html
-zip -qr Trolley-Management-Software-Node24.zip Trolley-Management-Software
-cd Trolley-Management-Software
+zip -Xq -9 Trolley-Management-System-Preview.zip Trolley-Management-System-Preview.html
+unzip -p Trolley-Management-System-Preview.zip Trolley-Management-System-Preview.html | cmp - Trolley-Management-System-Preview.html
+zip -qr Trolley-Management-System-Node24.zip Trolley-Management-System
+cd Trolley-Management-System
 curl -fsSL --retry 2 https://nodejs.org/dist/v24.22.3/win-x64/node.exe -o node.exe
 curl -fsSL --retry 2 https://raw.githubusercontent.com/nodejs/node/v24.22.3/LICENSE -o NODE-LICENSE.txt
 sha256sum -c <<'HASHES'
@@ -25,11 +25,11 @@ sha256sum -c <<'HASHES'
 5888dbb9a1d2b18f2c3e6c5f6af1b39de658372b402a0577b002777f14c62ace  NODE-LICENSE.txt
 HASHES
 cd ..
-zip -qr -3 Trolley-Management-Software-Windows-x64.zip Trolley-Management-Software
-unzip -tq Trolley-Management-Software-Windows-x64.zip
-unzip -q Trolley-Management-Software-Node24.zip -d verify
+zip -qr -3 Trolley-Management-System-Windows-x64.zip Trolley-Management-System
+unzip -tq Trolley-Management-System-Windows-x64.zip
+unzip -q Trolley-Management-System-Node24.zip -d verify
 node "$root/scripts/offline/check.mjs"
 bash "$root/scripts/build-production.sh"
-cp "$out/Trolley-Management-Software-Server.zip" .
-sha256sum Trolley-Management-Software-*.{html,zip} > SHA256SUMS
-cp SHA256SUMS Trolley-Management-Software-*.{html,zip} "$out/"
+cp "$out/Trolley-Management-System-Server.zip" .
+sha256sum Trolley-Management-System-*.{html,zip} > SHA256SUMS
+cp SHA256SUMS Trolley-Management-System-*.{html,zip} "$out/"
