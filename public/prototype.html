@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Smart Trolley Management System</title>
+<title>Trolley Management Software</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -292,7 +292,7 @@ tr.late td:first-child{box-shadow:inset 3px 0 0 var(--c-over)}
 
 <div class="app" id="app">
   <aside class="side" id="side" aria-label="Main navigation">
-    <div class="brand"><div class="mk"><svg class="ic lg"><use href="#i-cart"/></svg></div><div><b>Smart Trolley</b><span>Management System</span></div></div>
+    <div class="brand"><div class="mk"><svg class="ic lg"><use href="#i-cart"/></svg></div><div><b>Trolley Management Software</b></div></div>
     <nav class="nav" id="nav"></nav>
     <div class="side-f"><div class="ok"><i class="dotg"></i>Demo mode · RFID gates simulated</div>Proof of concept for Digitron Technologies</div>
   </aside>
@@ -685,7 +685,7 @@ async function exportXlsx(name,cols,rows){
 async function exportPdf(name,title,cols,rows){
  const J=window.jspdf&&window.jspdf.jsPDF;
  if(!J){ const html=`<!doctype html><meta charset="utf-8"><title>${esc(title)}</title><style>body{font:13px sans-serif;margin:24px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:5px 8px;text-align:left}</style><h2>${esc(title)}</h2><table><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(v=>`<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</table>`; if(await saveFile(name+'.html',html,'text/html'))toast('PDF library unavailable — saved as a printable HTML file.','warn'); return; }
- const doc=new J({orientation:cols.length>6?'landscape':'portrait',unit:'pt',format:'a4'}); doc.setFontSize(15); doc.text('Smart Trolley Management System',40,40); doc.setFontSize(11); doc.setTextColor(90); doc.text(`${title}  |  Generated ${dtm(NOW())} by ${me().name}`,40,58);
+ const doc=new J({orientation:cols.length>6?'landscape':'portrait',unit:'pt',format:'a4'}); doc.setFontSize(15); doc.text('Trolley Management Software',40,40); doc.setFontSize(11); doc.setTextColor(90); doc.text(`${title}  |  Generated ${dtm(NOW())} by ${me().name}`,40,58);
  if(doc.autoTable) doc.autoTable({head:[cols],body:rows.map(r=>r.map(v=>v==null?'':String(v))),startY:72,styles:{fontSize:8,cellPadding:4},headStyles:{fillColor:[15,95,168]},margin:{left:40,right:40}});
  else rows.slice(0,40).forEach((r,i)=>doc.text(r.join('  '),40,84+i*14));
  if(await saveFile(name+'.pdf',doc.output('arraybuffer')))toast('PDF report ready: '+name+'.pdf');

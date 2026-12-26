@@ -23,7 +23,7 @@ const openMovements = (state) =>
 
 export function loginView() {
   return `<section class="login"><div class="card">
-    <h1>Smart Trolley Management</h1>
+    <h1>Trolley Management Software</h1>
     <p class="subtitle">Sign in to your plant workspace.</p>
     ${form(
       "login",
@@ -394,7 +394,7 @@ export function workspaceView(state, page) {
     if (readerIndex >= 0) navigation.splice(readerIndex, 1);
   }
   return `<div class="shell">
-    <aside><h2>Smart Trolley</h2><p>PLANT OPERATIONS</p><nav>
+    <aside><h2>Trolley Management Software</h2><p>PLANT OPERATIONS</p><nav>
       ${navigation.map(([id, title]) => `<button data-page="${id}" class="${page === id ? "on" : ""}" ${page === id ? 'aria-current="page"' : ""}>${title}</button>`).join("")}
     </nav></aside>
     <main><header>

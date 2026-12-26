@@ -14,10 +14,13 @@ test.afterEach(async () => {
 
 async function signIn(page, username = 'admin') {
   await page.goto(application.base);
+  await expect(page).toHaveTitle('Trolley Management Software');
+  await expect(page.locator('.login-form .brand')).toContainText('Trolley Management Software');
   await page.getByLabel('Username', { exact: true }).fill(username);
   await page.getByLabel('Password', { exact: true }).fill('test-password-123');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Plant overview' })).toBeVisible();
+  await expect(page.locator('aside .brand')).toContainText('Trolley Management Software');
 }
 async function navigate(page, name, heading) {
   await page.getByRole('button', { name, exact: true }).click();

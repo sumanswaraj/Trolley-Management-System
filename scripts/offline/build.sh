@@ -6,18 +6,18 @@ out=$root/dist/offline
 mkdir -p "$out"
 build=$(mktemp -d "$root/dist/build.XXXXXXXX")
 trap 'rm -rf -- "$build"' EXIT
-mkdir -p "$build/Smart-Trolley/public"
-cp -r src sample-csv migrations server.mjs package.json package-lock.json scripts/offline/{sample.mjs,offline.mjs,READ-ME.txt,Start-Windows.cmd} "$build/Smart-Trolley/"
-cp public/*.js public/warehouse.svg public/index.html public/style.css "$build/Smart-Trolley/public/"
-sed -i 's/$/\r/' "$build/Smart-Trolley/Start-Windows.cmd"
+mkdir -p "$build/Trolley-Management-Software/public"
+cp -r src sample-csv migrations server.mjs package.json package-lock.json scripts/offline/{sample.mjs,offline.mjs,READ-ME.txt,Start-Windows.cmd} "$build/Trolley-Management-Software/"
+cp public/*.js public/warehouse.svg public/index.html public/style.css "$build/Trolley-Management-Software/public/"
+sed -i 's/$/\r/' "$build/Trolley-Management-Software/Start-Windows.cmd"
 cp scripts/offline/preview.mjs "$build/"
 cd "$build"
-(cd Smart-Trolley && npm ci --omit=dev --ignore-scripts --no-fund --no-audit)
+(cd Trolley-Management-Software && npm ci --omit=dev --ignore-scripts --no-fund --no-audit)
 node preview.mjs
-zip -Xq -9 Smart-Trolley-Preview.zip Smart-Trolley-Preview.html
-unzip -p Smart-Trolley-Preview.zip Smart-Trolley-Preview.html | cmp - Smart-Trolley-Preview.html
-zip -qr Smart-Trolley-Node24.zip Smart-Trolley
-cd Smart-Trolley
+zip -Xq -9 Trolley-Management-Software-Preview.zip Trolley-Management-Software-Preview.html
+unzip -p Trolley-Management-Software-Preview.zip Trolley-Management-Software-Preview.html | cmp - Trolley-Management-Software-Preview.html
+zip -qr Trolley-Management-Software-Node24.zip Trolley-Management-Software
+cd Trolley-Management-Software
 curl -fsSL --retry 2 https://nodejs.org/dist/v24.22.3/win-x64/node.exe -o node.exe
 curl -fsSL --retry 2 https://raw.githubusercontent.com/nodejs/node/v24.22.3/LICENSE -o NODE-LICENSE.txt
 sha256sum -c <<'HASHES'
@@ -25,11 +25,11 @@ sha256sum -c <<'HASHES'
 5888dbb9a1d2b18f2c3e6c5f6af1b39de658372b402a0577b002777f14c62ace  NODE-LICENSE.txt
 HASHES
 cd ..
-zip -qr -3 Smart-Trolley-Windows-x64.zip Smart-Trolley
-unzip -tq Smart-Trolley-Windows-x64.zip
-unzip -q Smart-Trolley-Node24.zip -d verify
+zip -qr -3 Trolley-Management-Software-Windows-x64.zip Trolley-Management-Software
+unzip -tq Trolley-Management-Software-Windows-x64.zip
+unzip -q Trolley-Management-Software-Node24.zip -d verify
 node "$root/scripts/offline/check.mjs"
 bash "$root/scripts/build-production.sh"
-cp "$out/Smart-Trolley-Server.zip" .
-sha256sum Smart-Trolley-*.{html,zip} > SHA256SUMS
-cp SHA256SUMS Smart-Trolley-*.{html,zip} "$out/"
+cp "$out/Trolley-Management-Software-Server.zip" .
+sha256sum Trolley-Management-Software-*.{html,zip} > SHA256SUMS
+cp SHA256SUMS Trolley-Management-Software-*.{html,zip} "$out/"

@@ -1,5 +1,5 @@
 {
-  "name": "smart-trolley-management",
+  "name": "trolley-management-software",
   "version": "0.4.0",
   "private": true,
   "description": "Shared trolley operations with authenticated API and persistent SQLite storage",
