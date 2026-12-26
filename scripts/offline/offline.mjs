@@ -2,7 +2,7 @@ import { sample } from './sample.mjs';
 const { server, db, password } = await sample();
 server.listen(0, '127.0.0.1', () => {
   console.log(`
-  SMART TROLLEY   |   Offline test
+  Trolley Management Software   |   Offline test
   Open this address in your browser
 
   http://127.0.0.1:${server.address().port}

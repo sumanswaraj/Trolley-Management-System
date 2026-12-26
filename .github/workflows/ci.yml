@@ -17,7 +17,7 @@ jobs:
       - run: npm run test:hosted
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
-      - run: docker build -t smart-trolley:ci .
+      - run: docker build -t trolley-management-software:ci .
   mongo:
     runs-on: ubuntu-latest
     permissions:
@@ -63,11 +63,12 @@ jobs:
       - name: Update offline downloads
         working-directory: downloads
         run: |
-          cp ../dist/offline/{SHA256SUMS,Smart-Trolley-*} .
+          cp ../dist/offline/{SHA256SUMS,Trolley-Management-Software-*} .
           sha256sum -c SHA256SUMS
           sed -i -E "s@/commit/[0-9a-f]+@/commit/$GITHUB_SHA@" README.md
+          sed -i -e 's/Smart-Trolley/Trolley-Management-Software/g' -e 's/Smart Trolley Management System/Trolley Management Software/g' -e 's/Smart Trolley Management/Trolley Management Software/g' -e 's/Smart Trolley/Trolley Management Software/g' README.md
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add README.md SHA256SUMS Smart-Trolley-*
+          git add README.md SHA256SUMS Trolley-Management-Software-*
           git diff --cached --quiet || git commit -m "Refresh offline downloads for $GITHUB_SHA"
           git push origin HEAD:offline-downloads

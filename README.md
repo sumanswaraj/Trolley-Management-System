@@ -1,10 +1,10 @@
-# Smart Trolley Management System
+# Trolley Management Software
 
 Version 0.4.0 is a runnable full-stack plant pilot with a responsive UI, authenticated Node.js API, MongoDB or SQLite storage, configurable plant policies and a signed reader-observation interface. Code is separated into views, controllers, services, validation, security, database access and versioned migrations.
 
 ## Server installation
 
-[Download the server ZIP](https://github.com/sumanswaraj/Trolley-Management-System/raw/refs/heads/offline-downloads/Smart-Trolley-Server.zip) · [Production setup and module integration](docs/PRODUCTION.md)
+[Server downloads](https://github.com/sumanswaraj/Trolley-Management-System/tree/offline-downloads) · [Production setup and module integration](docs/PRODUCTION.md)
 
 The server ZIP includes the MongoDB configuration template, application source, lockfile and HTTPS deployment files. Start with `npm run start:production`. Review grants in Plant rules. New production databases require assigned location rights for operator movements.
 

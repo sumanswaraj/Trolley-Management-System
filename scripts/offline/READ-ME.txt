@@ -1,4 +1,4 @@
-Smart Trolley | Offline test
+Trolley Management Software | Offline test
 
 Extract the entire ZIP to a local folder before starting.
 Windows x64 with bundled Node: double-click Start-Windows.cmd.
